@@ -63,3 +63,13 @@
   .vlg-timelines { grid-template-columns:minmax(0,1fr) }
   .vlg-timelines svg + svg { border-left:0; border-top:1px solid var(--line) }
 }
+
+/* Each node inherits its chart color. The dashed line is the data response. */
+.vlg-nodes .vg-node-name { fill:currentColor; font-size:17px; font-weight:680 }
+.vlg-nodes .vg-component {
+  stroke:color-mix(in srgb, currentColor 32%, var(--line));
+  stroke-width:1.2;
+  fill:var(--surface);
+}
+.vlg-nodes .vg-label { fill:color-mix(in srgb, currentColor 5%, var(--surface)) }
+.vlg-nodes .vg-reply { stroke-dasharray:6 5 }

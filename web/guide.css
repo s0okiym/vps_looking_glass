@@ -42,7 +42,7 @@
   .guide-page .bar {height:58px}
   .guide-page .return {font-size:13px;margin-right:6px}
   .guide-layout {padding:15px 0 40px;gap:13px}
-  .toc {gap:2px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+  .toc {gap:2px;display:grid;grid-template-columns:repeat(5,minmax(0,1fr))}
   .toc a {font-size:12px;padding:5px 2px;text-align:center}
   .manual {font-size:15px;line-height:1.85;padding:24px 16px;border-radius:14px}
   .manual h1 {font-size:22px}
@@ -53,4 +53,7 @@
   .manual th,.manual td {padding:10px 9px}
   .manual pre {padding:14px}
   .manual .vlg-diagram {margin-inline:-6px}
+}
+@media (max-width:550px) {
+  .toc {grid-template-columns:repeat(2,minmax(0,1fr))}
 }

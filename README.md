@@ -1,12 +1,13 @@
 # Looking Glass
 
-Linux 单机内核观测工具，面向同时运行网站、SSH 隧道和本地推理服务的小型服务器。后端用 Go 和 SQLite，内核探针用 C 与 libbpf CO-RE，中文界面使用内嵌的 HTML、CSS 与原生 JavaScript。
+支持单机和双节点的 Linux 内核观测工具，面向同时运行网站、SSH 隧道和本地推理服务的小型服务器。后端用 Go 和 SQLite，内核探针用 C 与 libbpf CO-RE，中文界面使用内嵌的 HTML、CSS 与原生 JavaScript。
 
 - **系统总览**联动展示资源压力、TCP 往返时延、服务用量和探针状态。
 - **网络分析**按公网、回环服务和隧道分组，分开看 TCP 重传事件、SYN-ACK 重传、连接状态和主机 TCP 段计数。
 - **CPU 调度**对照虚拟机 steal、服务权重、限流、CPU 压力与短时唤醒等待直方图。
 - **磁盘与内存**查看系统盘吞吐、请求等待、换页和深度诊断期间的块请求延迟分布。
 - **AI 服务**切换语音、音效和语言模型服务，查看各个进程组的资源压力。单次模型推理时间需要另行提供应用计时。
+- **双机对比**在相同时间轴上叠加两台主机的指标，按节点区分实时、过期和离线缓存。
 
 ## 部署
 
@@ -19,7 +20,7 @@ sudo apt-get install --no-install-recommends build-essential pkg-config clang bp
   libbpf-dev libelf-dev zlib1g-dev libsqlite3-dev golang-go openssl iproute2
 go mod download
 make build
-sudo ./deploy/install.sh
+sudo ./deploy/install.sh  # 主节点或独立面板。sg 见下文的 --node 模式
 systemctl status vlg-agent vlg-web
 ```
 
@@ -77,6 +78,39 @@ sudo sh -ec 'umask 077; openssl rand -hex 32 > /etc/vlg/link-key.next && mv /etc
 sudo systemctl restart vlg-web
 ```
 
+### 可选的双节点部署
+
+默认只启用本机。双节点模式下，在 mira 的节点选择器中切换 **mira**、**sg** 或 **双机对比**。各节点的历史库、告警与基线相互独立。浏览器继续使用 mira 的登录会话，不能直接访问 sg 的内部数据接口。数据路径和回环时延的解释见[技术文档](web/guide.html#nodes)。
+
+| 访问方向 | 回环端口 | SSH 类型 | 监听进程与用途 |
+|---|---|---|---|
+| mira → sg | 29100 | LocalForward | mira 端 SSH 客户端接收只读查询，sg 端 vlg-node 提供本地统计与历史数据 |
+| sg → mira | 28100–28103 | RemoteForward | 可选的业务端口，依次为语音合成、音色设计、音效和语言模型。sg 端仅观测到本地转发段 |
+
+先确认有一条从 mira 发起的 SSH 连接，配置含 `LocalForward 127.0.0.1:29100 127.0.0.1:29100`。对应端口在 mira 应由 SSH 持有，在 sg 部署前应空闲。已有映射时不要再启动第二条隧道。sg 的 BTF、动态库和内核能力要求与本机一致。两端应保持时钟同步。
+
+1. 生成独立的 32 字节随机令牌，编码为 64 位小写十六进制，通过受信 SSH 安全复制到对端。两台主机都保存为 `/etc/vlg/peer-token`，root 持有，权限 0600。它与访问链接及本地口令相互独立。首次安装可在 mira 的 root 终端运行下面的命令，先确认 sg 是正确的 SSH 别名。
+
+```bash
+(umask 077; set -C; openssl rand -hex 32 > /etc/vlg/peer-token)
+ssh sg 'set -euC; install -d -m0700 /etc/vlg; umask 077; cat > /etc/vlg/peer-token' < /etc/vlg/peer-token
+```
+
+2. 在 sg 构建同版本程序，或从兼容的构建环境复制 `bin/vlg`、`bpf/build/vlg-probe` 和 `deploy/`。运行 `sudo ./deploy/install.sh --node` 并检查 `systemctl status vlg-node vlg-agent`。脚本设置 `VLG_PROFILE=sg`，让采集器向本机数据服务发送 Unix 数据报。只有采集器持有探针权限。sg 不安装公网页面入口，不需要 mira 的登录凭据。
+3. 在 mira 更新面板程序后执行以下命令。已有面板启用节点查询只需要重启 Web 服务，首次切换到带新服务清单的采集器版本时也需要重启采集器。
+
+```bash
+sudo install -Dm644 deploy/sg-peer.conf /etc/systemd/system/vlg-web.service.d/sg-peer.conf
+sudo systemctl daemon-reload
+sudo systemctl restart vlg-web
+```
+
+4. 从 mira 执行 `curl -s -o /dev/null -w '%{http_code}\n' 'http://127.0.0.1:29100/v1/history?range=15m'`，无令牌时预期返回 401。经授权打开面板，检查两台主机各自的 CPU 核数、采集时间、网络探针、服务和对比趋势。切换到 sg 的 AI 页查看转发入口统计，模型资源在 mira 查看。各主机的诊断命令只在对应主机本地执行。
+
+只有查看者请求 sg 时，mira 才会通过固定的回环地址查询。首次按所选范围拉取压缩数据，后续重取上次最新样本所在时间桶及之后的部分。各时段有独立的内存缓存，三秒内合并重复查询。请求超时五秒，失败后返回带 `offline` 标记的原时刻缓存。该范围无缓存时返回 503，本机继续提供服务。双机图按相同 Unix 时间桶对齐，缺失样本保持空白。节点服务无诊断命令、浏览器会话或任意代理功能。
+
+需要回退时，移除 mira 的 `sg-peer.conf`，执行 `systemctl daemon-reload` 和 `systemctl restart vlg-web`。如需停止 sg 采集，在 sg 执行 `systemctl disable --now vlg-agent vlg-node`。保留数据库和现有 SSH 转发。令牌轮换时安全替换两端令牌并分别重启 sg 的 vlg-node 和 mira 的 vlg-web。
+
 ### 诊断
 
 下列命令在服务器上运行，命令在收到第一条数据后返回。面板按选择的时间范围显示诊断样本。调度与块设备诊断互斥，60 秒后自动结束。指定的 system.slice 服务必须正在运行。
@@ -126,7 +160,7 @@ procfs、cgroup v2、SOCK_DIAG ─────────┴── vlg-agent
 | [internal/agent](internal/agent) | 管理探针生命周期、重试、命令校验、按窗口输出 |
 | [internal/record](internal/record) | 数据模型、时间加权、直方图与分位数 |
 | [internal/store](internal/store) | SQLite 事务、保留和降采样 |
-| [internal/panel](internal/panel) | 登录鉴权、采样健康、告警、历史 API |
+| [internal/panel](internal/panel) | 登录鉴权、采样健康、告警、历史 API、节点间增量查询 |
 | [web](web) | 中文面板、联动 SVG 趋势图、登录、移动端布局 |
 | [deploy](deploy) | systemd 权限和资源约束、安装脚本、Nginx 模板 |
 

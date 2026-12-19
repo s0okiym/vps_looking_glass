@@ -30,7 +30,12 @@
   <main class="wrap">
     <div class="heading">
       <div>
-        <div class="headline"><h1 id="title">系统总览</h1><span class="live" id="live" role="status">正在连接</span></div>
+        <div class="headline"><h1 id="title">系统总览</h1><span class="live" id="live" role="status">正在连接</span>
+          <label id="node-switch" hidden>
+            <span data-icon="server"></span>
+            <select id="node-select" aria-label="监控节点"></select>
+          </label>
+        </div>
         <div class="meta"><span data-icon="server"></span><span id="node">Linux</span><span id="cores"></span><span id="kernel"></span><span id="updated">等待第一条采样</span></div>
       </div>
       <div class="controls">

@@ -28,8 +28,24 @@ export const services = {
   studio: ['语音工作台', 'voice-design-studio'],
   nginx: ['Nginx', 'nginx'],
   xray: ['Xray', 'xray'],
-  tunnel: ['SSH 隧道', 'mira-sg-tunnel']
+  tunnel: ['SSH 隧道', 'mira-sg-tunnel'],
+  ssh: ['SSH 服务', 'ssh'],
+  docker: ['Docker', 'docker']
 };
+
+export const models = ['tts','llm','design','sfx'];
+export const aiServices = [...models,'studio'];
+
+export function nodeServices(id, m) {
+  if (id === 'sg') return ['studio','nginx','xray','ssh','docker'];
+  const list = [...aiServices,'nginx','xray','tunnel'];
+  if (Object.keys(m).some(k => k.startsWith('svc.ssh.'))) list.push('ssh');
+  return list;
+}
+
+export function nodeLinks(id) {
+  return Object.keys(links).filter(k=>id !== 'sg' || k !== 'tunnel');
+}
 
 export const ranges = {
   '15m': 900,
@@ -72,7 +88,34 @@ const latency = (key, title, first, second) => chart(
     ],
     '仅显示深度诊断期间的样本');
 
-export function view(page, link, svc) {
+// The remote node has a local forwarding socket and a studio process.
+// A socket sample measures neither model execution nor end-to-end inference.
+function remoteAI(target) {
+  const net='net.'+target+'.', tcp='rtt.'+target+'.';
+  const port=links[target];
+  return {
+    select:'remote',
+    stats:[
+      stat('转发入口连接数',tcp+'count','network','blue',tcp+'samples','有效 RTT 样本'),
+      stat('入口 TCP 重传',net+'retrans','repeat','amber',net+'synack','握手重传'),
+      stat('工作台 CPU','svc.studio.cpu','cpu','mint','svc.studio.cpu_some','CPU 压力'),
+      stat('工作台内存','svc.studio.memory','memory','purple','svc.studio.tasks','任务数')
+    ],
+    charts:[
+      chart('入口 TCP 连接','',[line('已建立',tcp+'count')],port+' · sg 本地回环连接快照'),
+      chart('连接状态变化','次/s',[
+        line('建立',net+'established'),line('关闭',net+'closed','mint')
+      ],port+' · 连接复用时不等于请求次数'),
+      chart('工作台 CPU 用量','%',[
+        line('CPU','svc.studio.cpu'),line('CPU 压力','svc.studio.cpu_some','amber')
+      ],'sg · 语音工作台，单核满载为 100%'),
+      chart('工作台内存用量','B',[line('内存','svc.studio.memory','mint')],'sg · voice-design-studio.service')
+    ],
+    footer:['remote']
+  };
+}
+
+export function view(page, link, svc, id='mira', target='tts') {
   const net = 'net.' + link + '.', s = 'svc.' + svc + '.';
   switch (page) {
     case 'overview':
@@ -83,7 +126,7 @@ export function view(page, link, svc) {
           stat('公网 TCP 重传', 'net.edge.retrans', 'repeat', 'amber', 'net.edge.synack', '握手重传')
         ],
         charts: [
-          chart(
+          id==='sg' ? rtt('edge') : chart(
               'TCP 往返时延', 'ms',
               [
                 line('公网 P50', 'rtt.edge.p50_ms'), line('公网 P95', 'rtt.edge.p95_ms', 'purple'),
@@ -172,6 +215,7 @@ export function view(page, link, svc) {
         footer: ['block']
       };
     case 'ai':
+      if (id==='sg') return remoteAI(target);
       return {
         stats: [
           stat('服务 CPU 用量', s + 'cpu', 'cpu', 'blue', s + 'weight', '调度权重'),

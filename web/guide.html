@@ -28,6 +28,7 @@
     <aside class="toc" aria-label="本文目录">
       <h2>本文目录</h2>
       <a href="#pipeline">采集架构</a>
+      <a href="#nodes">双节点监控</a>
       <a href="#ebpf">探针如何工作</a>
       <a href="#tcp">TCP 重传与时延</a>
       <a href="#scheduler">线程调度等待</a>
@@ -133,15 +134,170 @@
             </g>
           </g>
         </svg>
-        <figcaption>图 1　两路数据在采集器汇合。浏览器按需查询结果，不能通过页面启动内核探针。</figcaption>
+        <figcaption>图 1　mira 本机的两路数据在采集器汇合。浏览器按需查询结果，不能通过页面启动内核探针。</figcaption>
       </figure>
+
+      <h2 id="nodes">双节点监控与对比</h2>
+      <p>浏览器只访问 <strong>mira</strong> 的监控面板。两台主机各自采集、各自保存历史记录。打开 sg 视图或对比两台主机时，mira 按需查询 sg 的脱敏数据。没有人查看 sg 时，sg 上的采集器仍会记录样本。</p>
+      <figure class="vlg-diagram vlg-nodes">
+        <svg class="vlg-wide" viewBox="0 0 736 450" role="img" aria-labelledby="nodes-title nodes-desc" text-anchor="middle">
+          <title id="nodes-title">mira 与 sg 的指标采集和查询路径</title>
+          <desc id="nodes-desc">浏览器只访问 mira。两机采集器分别通过 Unix 数据报写入本机服务，各自使用 SQLite。mira 通过 SSH 隧道向 sg 发起只读查询，sg 返回脱敏数据。AI 服务请求方向相反。</desc>
+          <g class="vg-blue">
+            <rect class="vg-component" x="16" y="16" width="248" height="54" rx="12"/>
+            <g class="vg-icon" transform="translate(46 31)">
+              <rect width="29" height="21" rx="3"/>
+              <path d="M0 6h29M4 3h1m4 0h1"/>
+            </g>
+            <text class="vg-title" x="159" y="49">浏览器 · 只读访问</text>
+            <path class="vg-wire" d="M140 70v24"/>
+            <path class="vg-head" d="M135 91h10l-5 9z"/>
+          </g>
+          <g text-anchor="start">
+            <text class="vg-title" x="303" y="38">监控数据保留在各自节点</text>
+            <text class="vg-note" x="303" y="61">原始样本 24 小时 · 分时汇总 14 天</text>
+          </g>
+          <g class="vg-blue" transform="translate(16 102)">
+            <rect class="vg-box" width="248" height="257" rx="14"/>
+            <text class="vg-node-name" x="124" y="33">mira · 统一面板</text>
+            <rect class="vg-component" x="14" y="51" width="220" height="64" rx="10"/>
+            <text class="vg-title" x="124" y="77">vlg-web</text>
+            <text class="vg-note" x="124" y="98">本机查询与远端只读请求</text>
+            <path class="vg-wire" d="M66 181v-57m116 0v48"/>
+            <path class="vg-head" d="M61 126l5-9 5 9zM177 126l5-9 5 9zM177 170l5 9 5-9z"/>
+            <rect class="vg-label" x="22" y="138" width="88" height="24" rx="6"/>
+            <text class="vg-tag" x="66" y="155">Unix 数据报</text>
+            <rect class="vg-label" x="158" y="138" width="48" height="24" rx="6"/>
+            <text class="vg-tag" x="182" y="155">读写</text>
+            <rect class="vg-component" x="14" y="182" width="104" height="60" rx="9"/>
+            <text class="vg-title" x="66" y="207">vlg-agent</text>
+            <text class="vg-note" x="66" y="228">本机采集</text>
+            <rect class="vg-component" x="130" y="182" width="104" height="60" rx="9"/>
+            <text class="vg-title" x="182" y="207">SQLite</text>
+            <text class="vg-note" x="182" y="228">独立历史库</text>
+          </g>
+          <g class="vg-green" transform="translate(472 102)">
+            <rect class="vg-box" width="248" height="257" rx="14"/>
+            <text class="vg-node-name" x="124" y="33">sg · 数据节点</text>
+            <rect class="vg-component" x="14" y="51" width="220" height="64" rx="10"/>
+            <text class="vg-title" x="124" y="77">vlg-node</text>
+            <text class="vg-note" x="124" y="98">本机查询与数据脱敏</text>
+            <path class="vg-wire" d="M66 181v-57m116 0v48"/>
+            <path class="vg-head" d="M61 126l5-9 5 9zM177 126l5-9 5 9zM177 170l5 9 5-9z"/>
+            <rect class="vg-label" x="22" y="138" width="88" height="24" rx="6"/>
+            <text class="vg-tag" x="66" y="155">Unix 数据报</text>
+            <rect class="vg-label" x="158" y="138" width="48" height="24" rx="6"/>
+            <text class="vg-tag" x="182" y="155">读写</text>
+            <rect class="vg-component" x="14" y="182" width="104" height="60" rx="9"/>
+            <text class="vg-title" x="66" y="207">vlg-agent</text>
+            <text class="vg-note" x="66" y="228">本机采集</text>
+            <rect class="vg-component" x="130" y="182" width="104" height="60" rx="9"/>
+            <text class="vg-title" x="182" y="207">SQLite</text>
+            <text class="vg-note" x="182" y="228">独立历史库</text>
+          </g>
+          <g class="vg-blue">
+            <text class="vg-tag" x="368" y="163">按需查询</text>
+            <path class="vg-wire" d="M264 176H461"/>
+            <path class="vg-head" d="M460 170l10 6-10 6z"/>
+          </g>
+          <g class="vg-green">
+            <path class="vg-wire vg-reply" d="M472 199H275"/>
+            <path class="vg-head" d="M276 193l-10 6 10 6z"/>
+            <text class="vg-tag" x="368" y="225">脱敏响应</text>
+          </g>
+          <g class="vg-violet">
+            <g class="vg-icon" transform="translate(357 252)">
+              <path d="M4 11V8a7 7 0 0 1 14 0v3M11 17v4"/>
+              <rect y="11" width="22" height="15" rx="3"/>
+            </g>
+            <text class="vg-tag" x="368" y="301">SSH LocalForward</text>
+            <text class="vg-note" x="368" y="323">回环端口 29100</text>
+            <text class="vg-note" x="368" y="344">节点间独立令牌</text>
+            <rect class="vg-box" x="16" y="378" width="704" height="55" rx="10"/>
+            <text class="vg-title" x="104" y="412">mira · AI 服务</text>
+            <path class="vg-wire" d="M546 413H197"/>
+            <path class="vg-head" d="M199 408l-10 5 10 5z"/>
+            <text class="vg-tag" x="368" y="404">AI 请求 · 28100–28103</text>
+            <text class="vg-title" x="632" y="412">sg · 工作台</text>
+          </g>
+        </svg>
+        <svg class="vlg-narrow" viewBox="0 0 320 572" role="img" aria-labelledby="nodes-mobile-title" text-anchor="middle">
+          <title id="nodes-mobile-title">mira 接受浏览器访问，通过 SSH 向 sg 查询脱敏数据。两台机器各自保留数据库，AI 请求从 sg 发往 mira。</title>
+          <g class="vg-blue">
+            <rect class="vg-component" x="48" y="10" width="224" height="38" rx="10"/>
+            <text class="vg-title" x="160" y="35">浏览器 · 只读访问</text>
+            <path class="vg-wire" d="M160 48v15"/>
+            <path class="vg-head" d="M155 61h10l-5 9z"/>
+          </g>
+          <g class="vg-blue" transform="translate(12 72)">
+            <rect class="vg-box" width="296" height="166" rx="13"/>
+            <text class="vg-node-name" x="148" y="25">mira · 统一面板</text>
+            <rect class="vg-component" x="12" y="37" width="272" height="35" rx="8"/>
+            <text class="vg-title" x="148" y="60">vlg-web</text>
+            <path class="vg-wire" d="M78 120V80m140 0v31"/>
+            <path class="vg-head" d="M74 81l4-8 4 8zM214 81l4-8 4 8zM214 110l4 8 4-8z"/>
+            <rect class="vg-label" x="30" y="86" width="96" height="20" rx="6"/>
+            <text class="vg-tag" x="78" y="100">Unix 数据报</text>
+            <rect class="vg-label" x="195" y="86" width="46" height="20" rx="6"/>
+            <text class="vg-tag" x="218" y="100">读写</text>
+            <rect class="vg-component" x="12" y="120" width="132" height="35" rx="8"/>
+            <rect class="vg-component" x="152" y="120" width="132" height="35" rx="8"/>
+            <text class="vg-note" x="78" y="143">vlg-agent 采集</text>
+            <text class="vg-note" x="218" y="143">SQLite 历史库</text>
+          </g>
+          <g class="vg-blue">
+            <path class="vg-wire" d="M42 238v86"/>
+            <path class="vg-head" d="M37 322h10l-5 9z"/>
+            <text class="vg-tag" x="84" y="265">只读查询</text>
+          </g>
+          <g class="vg-green">
+            <path class="vg-wire vg-reply" d="M278 248v86"/>
+            <path class="vg-head" d="M273 250h10l-5-9z"/>
+            <text class="vg-tag" x="236" y="310">脱敏响应</text>
+          </g>
+          <text class="vg-note" x="160" y="290">SSH · 29100 · 独立令牌</text>
+          <g class="vg-green" transform="translate(12 334)">
+            <rect class="vg-box" width="296" height="166" rx="13"/>
+            <text class="vg-node-name" x="148" y="25">sg · 数据节点</text>
+            <rect class="vg-component" x="12" y="37" width="272" height="35" rx="8"/>
+            <text class="vg-title" x="148" y="60">vlg-node</text>
+            <path class="vg-wire" d="M78 120V80m140 0v31"/>
+            <path class="vg-head" d="M74 81l4-8 4 8zM214 81l4-8 4 8zM214 110l4 8 4-8z"/>
+            <rect class="vg-label" x="30" y="86" width="96" height="20" rx="6"/>
+            <text class="vg-tag" x="78" y="100">Unix 数据报</text>
+            <rect class="vg-label" x="195" y="86" width="46" height="20" rx="6"/>
+            <text class="vg-tag" x="218" y="100">读写</text>
+            <rect class="vg-component" x="12" y="120" width="132" height="35" rx="8"/>
+            <rect class="vg-component" x="152" y="120" width="132" height="35" rx="8"/>
+            <text class="vg-note" x="78" y="143">vlg-agent 采集</text>
+            <text class="vg-note" x="218" y="143">SQLite 历史库</text>
+          </g>
+          <g class="vg-violet">
+            <rect class="vg-box" x="12" y="510" width="296" height="51" rx="10"/>
+            <text class="vg-title" x="53" y="542">mira</text>
+            <text class="vg-tag" x="160" y="534">AI · 28100–28103</text>
+            <path class="vg-wire" d="M237 544H91"/>
+            <path class="vg-head" d="M93 539l-9 5 9 5z"/>
+            <text class="vg-title" x="268" y="542">sg</text>
+          </g>
+        </svg>
+        <figcaption>图 2　监控查询由 mira 发往 sg，虚线表示响应。下方的 AI 请求由 sg 发往 mira，使用同一条 SSH 隧道的另一组转发端口。</figcaption>
+      </figure>
+      <p>两端的 <code>vlg-agent</code> 只向本机发送 Unix 数据报。mira 由 <code>vlg-web</code> 接收，sg 由 <code>vlg-node</code> 接收。这两个服务都没有加载 BPF 的权限。各自的 SQLite 库保留 24 小时的原始样本，按 1 分钟和 15 分钟汇总的数据保留 14 天。</p>
+      <p>mira 的节点白名单只允许查询 sg。只读请求进入 mira 的回环端口 <code>29100</code>，经现有 SSH <code>LocalForward</code> 转到 sg 的同号回环端口。sg 校验独立的节点间令牌，只返回脱敏结果。浏览器不持有这枚令牌，也不能指定任意远端地址。</p>
+      <p>首次查询取回所选时段的历史，后续刷新只更新尾部数据。例如，查看最近 15 分钟时，每个图点覆盖 5 秒。上次查询的最后 5 秒内可能又有新样本写入，刷新时会重新计算这一点，再追加后续图点。mira 按时段在内存中缓存结果，3 秒内查看相同时段的读者可以复用一次查询。</p>
+      <ul>
+        <li><strong>比较同一时间段。</strong>双机对比中蓝色代表 mira，绿色代表 sg。曲线按时间戳对齐。整机 CPU 使用率按各自的逻辑 CPU 总容量计算，相同的百分比并不代表相同的算力。对比公网 RTT 时还要核对连接样本数，两端的访客和网络路径可能不同。</li>
+        <li><strong>区分缓存和实时值。</strong>查询 sg 失败时，若有可用缓存，面板标记离线并显示旧数据。没有对应时段的缓存时，sg 暂无数据。对比图保留缺口，不补零。只要 sg 上的采集与存储仍在运行，隧道中断期间的样本也会保存在 sg，恢复后可按需查询。</li>
+        <li><strong>分清 AI 调用方向。</strong>sg 工作台经反向转发端口 <code>28100–28103</code> 调用 mira 的 AI 服务。同一请求可能在两端各建立一条连接，连接数不能相加当作调用次数。sg 的回环 RTT 只覆盖本机转发入口这一段，无法衡量跨机传输或模型推理时间。排查合成变慢时，还要对照 SSH 隧道、mira 上的模型资源压力和应用端耗时。</li>
+      </ul>
 
       <h2 id="ebpf">探针如何工作</h2>
       <p>eBPF 允许 Linux 在特定事件发生时执行经过校验的小程序。以一次 TCP 数据重传为例，当 Linux 运行到 <code>tcp_retransmit_skb</code> 跟踪点时，会调用已经挂在这里的 eBPF 程序。程序根据套接字的本地端口选择分组，把当前 CPU 的计数器加一，然后返回。整条路径只需要汇总数字，采集器不读取数据包正文。</p>
       <ol>
         <li><strong>编译与加载。</strong>Clang 把 C 源码编译成 BPF 对象，bpftool 生成内嵌对象的 C 接口。助手启动时，libbpf 借助目标内核的 BTF 类型信息调整字段访问位置，这一步叫 CO-RE。内核校验器检查指令和内存访问，程序通过后才能挂接。无需额外的内核模块。</li>
         <li><strong>内核计数。</strong>探针在 BPF 映射（map）中保存计数。每个 CPU 都有自己的计数区，减少多核同时写入同一位置的争用。需要计算时间差时，再用有容量上限的哈希表配对起止事件。线程可以在两次事件之间迁移到另一个 CPU。</li>
-        <li><strong>用户态汇总。</strong><code>vlg-probe</code> 每秒跨 CPU 求和，减去上次读数，向 <code>vlg-agent</code> 输出增量。读取时不清零，避免清零覆盖同时发生的事件。采集器将增量与系统快照合并，通过本机 Unix 数据报交给 <code>vlg-web</code>。</li>
+        <li><strong>用户态汇总。</strong><code>vlg-probe</code> 每秒跨 CPU 求和，减去上次读数，向 <code>vlg-agent</code> 输出增量。读取时不清零，避免清零覆盖同时发生的事件。采集器将增量与系统快照合并，通过本机 Unix 数据报交给各自节点的存储服务。</li>
         <li><strong>释放。</strong>网络探针随采集服务运行。高频调度和块设备探针只在诊断时加载，助手结束即释放链接和映射。项目不会把这些对象固定到文件系统中。</li>
       </ol>
       <p>只有采集服务持有加载所需的 <code>CAP_BPF</code> 和 <code>CAP_PERFMON</code>。Web 服务独立运行。链接授权的只读模式隐藏主机名与内核版本，未列入展示清单的诊断目标统一标记为 <code>other</code>。管理命令只在主机上执行。监控库不保存原始地址、内核指针、请求参数或模型输入。</p>
@@ -158,7 +314,7 @@
         </tbody>
       </table>
       <p><strong>例子。</strong>公网 RTT P95 和重传同时升高，回环时延保持平稳，优先检查客户端到公网入口的路径。若公网 RTT 仅有一条有效样本，P50 和 P95 会相同，应先补充样本。使用同一公网端口的多个业务会归为一组，仅凭这些指标无法确定某个请求或某家运营商的情况。</p>
-      <p>网络事件按本地端口归类。隧道靠套接字所属的 cgroup 识别，只有唯一可识别的外部连接才会把对应临时端口传给探针。采集器每 30 秒复核端口，变更时重新加载网络助手。隧道重连附近的短时数据需要谨慎解释。</p>
+      <p>网络事件按本地端口归类。mira 通过套接字所属的 cgroup 识别出站 SSH 隧道，只有唯一可识别的外部连接才会把对应临时端口传给探针。采集器每 30 秒复核端口，变更时重新加载网络助手。隧道重连附近的短时数据需要谨慎解释。sg 接收 SSH 连接，同一监听端口还可能接收其他会话，因此 sg 不单独统计隧道指标。</p>
 
       <h2 id="scheduler">线程调度等待</h2>
       <p>一个线程准备好计算后，还要等调度器把它放到 CPU 上。<a href="./#cpu">CPU 调度</a>把这种等待拆成两类。起点不同，终点都是目标线程在 <code>sched_switch</code> 事件中成为下一位运行者。</p>
@@ -201,7 +357,7 @@
             <circle class="vg-head" cx="232" cy="58" r="3"/>
           </svg>
         </div>
-        <figcaption>图 2　两种等待都只计入括线范围内的时间。图中为独立示例，长度未按比例绘制。</figcaption>
+        <figcaption>图 3　两种等待都只计入括线范围内的时间。图中为独立示例，长度未按比例绘制。</figcaption>
       </figure>
       <p>探针读取事件中<strong>目标线程</strong>的 cgroup v2 身份，匹配所选服务及其子组。以线程 ID 关联时间戳，线程切入或退出后清理。新建线程会自动纳入，最多同时记录 4,096 个待调度线程。</p>
       <ul>
@@ -220,13 +376,13 @@
       <p>例如请求最初等了 8 毫秒，重排队后最后一次派发到完成用了 2 毫秒，诊断直方图记录 2 毫秒。若读取 P95 平稳但 I/O 压力很高，应继续查看派发前排队、重试、内存换入换出和大缺页。堆叠块设备还可能在多层分别计时。</p>
 
       <h2 id="diagnose">一次 60 秒诊断</h2>
-      <p>假设某项语音合成任务平时很快，与其他任务并发后却明显变慢。可以先在<a href="./#ai">AI 服务</a>核对目标服务，再按下面的顺序复现。浏览器只能查看结果，命令需由管理员在目标主机执行。</p>
+      <p>假设某项语音合成任务平时很快，与其他任务并发后却明显变慢。先在 mira 的<a href="./#ai">AI 服务</a>视图核对实际运行模型的服务，再按下面的顺序复现。浏览器只能查看结果，命令需由管理员在目标主机执行。</p>
       <ol>
         <li>记录应用侧开始和结束时间。保持模型、文本、线程数及预热状态一致，先测单独运行，再测并发运行。不要对正在服务用户的实例直接施加高负载。</li>
         <li>将命令中的 <code>example.service</code> 换成实际运行中的 systemd 服务名。服务需在 <code>system.slice</code> 下。终端另行启动的推理程序通常属于其他 cgroup，不能靠常驻服务的过滤器捕获。</li>
       </ol>
       <pre><code>sudo vlg diagnose sched example.service</code></pre>
-      <p>命令收到首帧才返回 <code>OK</code>。此时开始复现，面板选最近 15 分钟，核对诊断目标和时间。每次只能运行一种深度诊断，采集约 60 秒后自动结束。若怀疑存储瓶颈，等调度诊断结束后再单独采集并复现。</p>
+      <p>命令收到首帧才返回 <code>OK</code>。此时开始复现，面板选最近 15 分钟，核对诊断目标和时间。每台主机同时只能运行一种深度诊断，采集约 60 秒后自动结束。若怀疑存储瓶颈，等调度诊断结束后再单独采集并复现。</p>
       <pre><code>sudo vlg diagnose block</code></pre>
       <table>
         <thead><tr><th scope="col">同时出现的信号</th><th scope="col">下一步核对</th></tr></thead>
@@ -265,13 +421,20 @@
 
       <h2 id="verify">验证与源码</h2>
       <p>管理员可以只读核对服务与已加载的程序。平时应看到 TCP 相关程序。短时诊断期间才会出现调度或块设备程序，结束后相应程序应消失。</p>
-      <pre><code>systemctl is-active vlg-agent vlg-web
+      <pre><code># 在 mira 检查采集器与面板
+systemctl is-active vlg-agent vlg-web
+
+# 在 sg 检查采集器与数据服务
+systemctl is-active vlg-agent vlg-node
+
+# 在对应主机查看已加载的探针
 sudo bpftool prog show | grep vlg_</code></pre>
       <p>也可以从源码逐层追踪计算过程。</p>
       <ul>
         <li><a href="https://github.com/s0okiym/vps_looking_glass/tree/main/bpf" rel="noreferrer">内核探针与 C 助手</a>，检查跟踪点、关联表、直方图和命令行测试。</li>
         <li><a href="https://github.com/s0okiym/vps_looking_glass/tree/main/internal/metrics" rel="noreferrer">系统与连接采集</a>，核对 PSI、服务用量和 TCP 快照的计算口径。</li>
         <li><a href="https://github.com/s0okiym/vps_looking_glass/tree/main/internal/record" rel="noreferrer">时间聚合</a>和<a href="https://github.com/s0okiym/vps_looking_glass/tree/main/internal/store" rel="noreferrer">历史存储</a>，查看分位数、保留周期及查询实现。</li>
+        <li><a href="https://github.com/s0okiym/vps_looking_glass/tree/main/internal/panel" rel="noreferrer">节点查询与缓存</a>，查看 <code>node.go</code> 中的只读接口和 <code>peer.go</code> 中的增量查询。</li>
       </ul>
     </article>
   </main>

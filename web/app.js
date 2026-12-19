@@ -1,5 +1,10 @@
 import {linkCharts, spark, timeFrame} from './charts.js';
-import {clock, format, formatted, links, pages, ranges, services, unitFor, view} from './views.js';
+import {
+  aiServices, clock, format, formatted, links, models, nodeLinks, nodeServices, pages, ranges, services, unitFor, view
+} from './views.js';
+import {
+  compareHistory, comparisonCharts, ids, latestOf, modes, nodeName, nodes, snapshotState, summary, validateHistory
+} from './nodes.js';
 
 const $ = id => document.getElementById(id);
 const icons = {
@@ -53,33 +58,55 @@ const chip = (label, tone) => el('span', 'chip ' + tone, label);
 const metric = (m, k) => format(m[k], unitFor(k));
 const pageFromHash = () => Object.hasOwn(pages, location.hash.slice(1)) ? location.hash.slice(1) : 'overview';
 
-let page = pageFromHash(), range = '15m', link = 'edge', svc = 'tts';
-let data = null, controller, paused = false, failed = false, refreshTimer, resizeTimer;
+function recall(key, allowed) {
+  try {
+    const value = localStorage.getItem('looking-glass:' + key);
+    if (allowed.includes(value)) return value;
+  } catch {} // Private browsing may disable storage.
+  return allowed[0];
+}
+function remember(key, value) {
+  try { localStorage.setItem('looking-glass:' + key, value); } catch {}
+}
+
+let mode = recall('node', modes), hasPeer = mode !== 'mira';
+let page = pageFromHash(), range = recall('range', Object.keys(ranges));
+let link = 'edge', svc = 'tts', remoteModel = 'tts';
+let data = null, controller, paused = false, refreshTimer, resizeTimer;
+let sources = {}, failed = new Set(), pending = new Set();
 const interval = () => ['7d', '14d'].includes(range) ? 60 : range === '24h' ? 30 : range === '6h' ? 15 : 5;
-const latest = () => data?.latest?.t && data.latest.m ? data.latest : data?.points.at(-1);
-const stale = () => !latest() || data.now - latest().t > 15;
+const latest = () => latestOf(data);
+const selected = () => mode === 'compare' ? ids : [mode];
+const state = id => pending.has(id) && !sources[id] ? 'loading' : snapshotState(sources[id]);
+const stateLabel = {
+  loading:'正在连接', unavailable:'连接中断', offline:'节点离线', empty:'等待采样', stale:'数据过期',
+  degraded:'探针异常', online:'实时采集'
+};
 
 function banner() {
-  let note = '';
-  if (failed)
-    note = data ? '刷新失败，保留上次采样。请检查连接。' : '暂时无法访问监控接口，请检查连接后刷新。';
-  else if (data && !latest())
-    note = '尚无样本。页面将在采集器上报后自动更新。';
-  else if (data && stale())
-    note = '采集数据已过期。显示最后一次记录，请检查采集器。';
-  else if (latest()?.m['probe.net'] === 0)
-    note = '网络探针未挂载。主机基础指标仍在采集，缺失的 eBPF 数据用横线标记。';
-  $('warning').textContent = note;
-  $('warning').hidden = !note;
+  const messages = [];
+  for (const id of selected()) {
+    const t = latestOf(sources[id])?.t;
+    const label = id + ' · ';
+    switch (state(id)) {
+      case 'offline':
+        messages.push(label + (failed.has(id) ? '刷新失败' : '节点离线') +
+          (t ? '，仅显示最后采样 ' + clock(t, true) + ' 的缓存。' : '，暂无缓存样本。'));
+        break;
+      case 'unavailable': messages.push(label + '暂时无法访问，未获得数据。请稍后刷新。'); break;
+      case 'stale': messages.push(label + '采集数据已过期。显示最后一次记录，请检查采集器。'); break;
+      case 'empty': messages.push(label + '尚无样本。页面将在采集器上报后自动更新。'); break;
+      case 'degraded': messages.push(label + '网络探针未挂载。主机基础指标仍在采集，缺失的 eBPF 数据用横线标记。'); break;
+    }
+  }
+  $('warning').textContent = messages.join('　');
+  $('warning').hidden = !messages.length;
   const live = $('live');
-  const status = failed ? '连接中断' :
-      paused            ? '已暂停' :
-      !data             ? '正在连接' :
-      !latest()         ? '等待采样' :
-      stale()           ? '数据过期' :
-                          '实时采集';
-  live.textContent = status;
-  live.className = 'live ' + (status === '实时采集' ? 'mint' : note ? 'amber' : '');
+  const status = mode === 'compare' ?
+      (messages.length ? '采集异常' : ids.some(id => state(id) === 'loading') ? '正在连接' : '实时采集') :
+      stateLabel[state(mode)];
+  live.textContent = paused && !messages.length ? '已暂停' : status;
+  live.className = 'live ' + (messages.length ? 'amber' : !paused && status === '实时采集' ? 'mint' : '');
 }
 
 function heading() {
@@ -96,11 +123,18 @@ function heading() {
   $('pause').setAttribute('aria-label', $('pause').title);
   $('pause').firstElementChild.replaceChildren(icon(paused ? 'play' : 'pause'));
   $('interval').textContent = paused ? '继续' : interval() + ' 秒';
-  if (!data) return;
-  $('node').textContent = data.node || 'Linux';
-  $('cores').textContent = data.cpus ? data.cpus + ' vCPU' : '';
-  $('kernel').textContent = data.kernel ? 'Linux ' + data.kernel : '';
-  $('updated').textContent = latest() ? '更新于 ' + clock(latest().t) : '等待第一条采样';
+  $('node-switch').hidden = !hasPeer;
+  $('node-select').value = mode;
+  const dual = mode === 'compare';
+  $('node').textContent = dual ? 'mira 与 sg' : hasPeer ? mode : data?.node || mode;
+  $('cores').textContent = data?.cpus ? data.cpus + ' vCPU' : '';
+  $('kernel').textContent = data?.kernel ? 'Linux ' + data.kernel : '';
+  $('updated').textContent = dual ? '按采样时间对齐 · 缺失留空' :
+      latest() ? '更新于 ' + clock(latest().t) : '等待第一条采样';
+  if (!data) {
+    $('coverage').textContent = '';
+    return;
+  }
   const n = data.points.length;
   const span = n ? Math.max(0, data.points.at(-1).t - data.points[0].t) : 0;
   const gaps = Math.max(0, Math.round(span / data.step) + 1 - n);
@@ -125,26 +159,21 @@ function alerts() {
 
 function picker(kind) {
   if (!kind) return null;
-  const isNet = kind === 'network';
+  const isNet = kind === 'network', remote = kind === 'remote';
   const select = el('select');
   select.id = 'scope';
-  const keys = isNet ? Object.keys(links) : Object.keys(services).slice(0, kind === 'ai' ? 5 : undefined);
-  for (const k of keys) {
-    const option = el('option', '', isNet ? links[k] : services[k][0]);
-    option.value = k;
-    select.append(option);
-  }
-  select.value = isNet ? link : svc;
+  const keys = remote ? models : isNet ? nodeLinks(mode) : kind === 'ai' ? aiServices : nodeServices(mode, latest()?.m || {});
+  for (const k of keys) select.append(new Option(isNet || remote ? links[k] : services[k][0], k));
+  select.value = remote ? remoteModel : isNet ? link : svc;
   select.onchange = () => {
-    if (isNet)
-      link = select.value;
-    else
-      svc = select.value;
+    if (remote) remoteModel = select.value;
+    else if (isNet) link = select.value;
+    else svc = select.value;
     render();
   };
   return el(
-      'label', 'scope', isNet ? '分析链路' : '目标服务', select,
-      el('span', 'muted', isNet ? '按服务端口分组' : services[svc][1] + '.service'));
+      'label', 'scope', remote ? '远程 AI 调用' : isNet ? '分析链路' : '目标服务', select,
+      el('span', 'muted', remote ? 'sg 本地转发 → mira 推理' : isNet ? '按服务端口分组' : services[svc][1] + '.service'));
 }
 
 function statsCard(s, i, frame, m) {
@@ -166,6 +195,9 @@ function showChart(charts, frame) {
   const spec = charts[index].spec;
   $('zoom-title').textContent = spec.title;
   const entry = makeChart(spec, true);
+  if (!$('warning').hidden) {
+    entry.card.prepend(el('p', 'zoom-warning amber', $('warning').textContent));
+  }
   $('zoom-content').replaceChildren(entry.card);
   if (!$('zoom').open) $('zoom').showModal();
   linkCharts([entry], data.points, frame, true);
@@ -206,7 +238,8 @@ function groupPanel(kind, m) {
         '服务', 'CPU', '内存', 'CPU 压力', 'I/O 压力',
         ...(compact ? [] : ['权重', '线程数', '限流时间', '大缺页'])
       ];
-  const rows = Object.keys(isNet ? links : services).filter((k, i) => page !== 'ai' || i < 5).map(k => {
+  const groups = isNet ? nodeLinks(mode) : page === 'ai' ? aiServices : nodeServices(mode, m);
+  const rows = groups.map(k => {
     const id = isNet ? 'rtt.' + k + '.' : 'svc.' + k + '.';
     const name = btn('row-name', isNet ? links[k] : services[k][0], () => {
       if (isNet)
@@ -214,7 +247,7 @@ function groupPanel(kind, m) {
       else
         svc = k;
       if (page === 'overview')
-        location.hash = Object.keys(services).indexOf(k) < 5 ? 'ai' : 'cpu';
+        location.hash = mode === 'mira' && aiServices.includes(k) ? 'ai' : 'cpu';
       else {
         render();
         window.scrollTo(0, 0)
@@ -224,7 +257,7 @@ function groupPanel(kind, m) {
       name.title = services[k][1] + '.service';
       const glyphs = {
         tts: 'sound', llm: 'ai', design: 'layers', sfx: 'pulse',
-        studio: 'grid', nginx: 'globe', xray: 'network', tunnel: 'command'
+        studio: 'grid', nginx: 'globe', xray: 'network', tunnel: 'command', ssh: 'command', docker: 'layers'
       };
       name.prepend(icon(glyphs[k]));
     }
@@ -264,7 +297,7 @@ function probePanel(m) {
   const rows = [
     ['net', 'TCP 网络', '常驻', '未挂载'], ['tunnel', 'SSH 隧道端口', '已识别', '未识别'],
     ['sched', '线程调度', '诊断中', '待命'], ['block', '块设备', '诊断中', '待命']
-  ].map(([k, name, yes, no]) => {
+  ].filter(([k]) => mode !== 'sg' || k !== 'tunnel').map(([k, name, yes, no]) => {
     const v = m['probe.' + k], error = k === 'net' || k === 'tunnel';
     return el(
         'li', '', name,
@@ -280,6 +313,22 @@ function probePanel(m) {
       'article', 'card list', el('div', 'title', el('h2', '', '采集状态'), guide),
       el('ul', 'probes', ...rows), el('p', 'note', '调度和块设备诊断按需挂载 60 秒，结束后保留历史记录。'),
       btn('link', '查看告警与事件 →', () => $('drawer').showModal()));
+}
+
+function remotePanel(m) {
+  const rows = models.map(id => {
+    const name = btn('row-name' + (id === remoteModel ? ' selected' : ''), links[id], () => {
+      remoteModel = id;
+      render();
+      window.scrollTo(0, 0);
+    });
+    return [name, metric(m, 'rtt.' + id + '.count'),
+            ...['established', 'closed', 'retrans'].map(field => metric(m, 'net.' + id + '.' + field))];
+  });
+  return el('article','card list',
+      el('div', 'title', el('h2', '', '远程 AI 调用'), el('span', 'muted', '点击入口查看趋势')),
+      table(['转发入口', '连接', '建立', '关闭', '重传'], rows),
+      el('p', 'note', 'sg 经 SSH 隧道调用 mira 的模型。此处仅显示 sg 本地回环连接，推理资源与隧道 RTT 请切到 mira 查看。'));
 }
 
 function aiPanel(m) {
@@ -368,13 +417,16 @@ function diagnostics(kind, m) {
     card.append(group, el('p', 'note', counters.join(' · ')));
   } else
     card.append(
-        el('p', 'note', '所选时段没有诊断样本。管理员可在主机上执行下方命令，采集 60 秒后自动结束。'));
-  card.append(el('div', 'command', icon('command'), el('code', '', command)));
+        el('p', 'note', data.readonly ? '所选时段没有诊断样本。' :
+              '所选时段没有诊断样本。管理员可在主机上执行下方命令，采集 60 秒后自动结束。'));
+  if (!data.readonly) card.append(el('div', 'command', icon('command'), el('code', '', command)));
   return card;
 }
 
 function panel(kind, m) {
   switch (kind) {
+    case 'remote':
+      return remotePanel(m);
     case 'status':
       return probePanel(m);
     case 'ai':
@@ -387,35 +439,60 @@ function panel(kind, m) {
   }
 }
 
+function compareCard(id) {
+  const source = sources[id], current = state(id), last = latestOf(source);
+  const m = last?.m || {};
+  const name = el('h2', nodes[id].color, icon('server'), nodeName(id));
+  const status = chip(stateLabel[current], current === 'online' ? 'mint' : current === 'loading' ? 'muted' : 'amber');
+  const items = summary.map(({title,key,unit}) =>
+    el('div', '', el('span', '', title), el('strong','', format(m[key],unit))));
+  const info = [];
+  if (source?.cpus) info.push(source.cpus + ' vCPU');
+  if (m['probe.net'] !== undefined) info.push(m['probe.net'] ? 'TCP 探针运行' : 'TCP 探针异常');
+  const stamp = last ? el('time', '', clock(last.t,true)) : '';
+  return el('article','card node-card', el('div','title',name,status),
+            el('div','node-meta note',el('span','',info.join(' · ') || '暂无采样'),stamp),
+            el('div','node-grid',...items));
+}
+
 function render() {
   heading();
   banner();
   if (!data) {
     alerts();
-    $('content').replaceChildren(el('p', 'standby', failed ? '读取失败，请重试。' : '正在读取系统指标…'));
+    $('content').replaceChildren(el('p', 'standby', failed.size && !pending.size ? '读取失败，请重试。' : '正在读取系统指标…'));
     return;
   }
   alerts();
   const focus = document.activeElement;
   const hadPicker = focus?.id === 'scope';
   const scrolled = document.querySelector('.scroll')?.scrollLeft;
-  if (page === 'ai' && Object.keys(services).indexOf(svc) >= 5) svc = 'tts';
-  const spec = view(page, link, svc);
-  if (page === 'cpu') {
+  const dual = mode === 'compare', m = latest()?.m || {};
+  if (!dual) {
+    if (!nodeLinks(mode).includes(link)) link = 'edge';
+    const valid = page === 'ai' && mode === 'mira' ? aiServices : nodeServices(mode, m);
+    if (!valid.includes(svc)) svc = valid[0];
+  }
+  const spec = dual ? {charts:comparisonCharts(page)} : view(page, link, svc, mode, remoteModel);
+  if (!dual && page === 'cpu') {
     const chart = spec.charts.find(c => c.series[0].key.startsWith('sched.'));
     chart.targetUnit = diagnosticUnit();
     if (chart.targetUnit)
       chart.note = '诊断目标 · ' + (chart.targetUnit === 'multiple' ? '多服务汇总' : chart.targetUnit);
   }
-  const m = latest()?.m || {};
   const frame = timeFrame(data.points, ranges[range], data.step, data.now);
-  const stats = el('div', 'stats', ...spec.stats.map((s, i) => statsCard(s, i, frame, m)));
   const charts = spec.charts.map(spec => makeChart(spec));
   const plots = el('div', 'plots', ...charts.map(c => c.card));
-  const compact = page === 'overview' || page === 'ai';
-  const after = el('div', compact ? 'panels compact' : 'panels', ...spec.footer.map(k => panel(k, m)));
-  const parts = [stats, plots, after];
-  if (spec.select) parts.unshift(picker(spec.select));
+  const parts = [];
+  if (dual) {
+    parts.push(el('section', 'node-pair', ...ids.map(compareCard)), plots);
+  } else {
+    if (spec.select) parts.push(picker(spec.select));
+    const stats = el('div', 'stats', ...spec.stats.map((s, i) => statsCard(s, i, frame, m)));
+    const compact = page === 'overview' || spec.select === 'ai';
+    const after = el('div', compact ? 'panels compact' : 'panels', ...spec.footer.map(k => panel(k, m)));
+    parts.push(stats, plots, after);
+  }
   $('content').replaceChildren(...parts);
   linkCharts(charts, data.points, frame);
   if (enlarged) showChart(charts, frame);
@@ -428,6 +505,63 @@ function schedule() {
   if (!paused && !document.hidden) refreshTimer = setTimeout(refresh, 1000 * interval());
 }
 
+// Keep data only across polls of the exact same selection. An in-flight
+// response must never repaint a new node or a different historical range.
+function switchView(nextMode, nextRange) {
+  if (mode === nextMode && range === nextRange) return;
+  if ($('zoom').open) $('zoom').close();
+  mode = nextMode;
+  range = nextRange;
+  remember('node',mode);
+  remember('range',range);
+  data = null;
+  sources = {};
+  failed.clear();
+  refresh();
+}
+
+async function loadNode(id, current) {
+  try {
+    const response = await fetch('./api/history?range=' + range + '&node=' + id,
+        {cache: 'no-store', signal: current.signal});
+    if (current !== controller) return;
+    if (response.status === 401) {
+      location.replace('./login');
+      return;
+    }
+    // A preference can outlive the peer configuration.
+    if (id === 'sg' && response.status === 400) {
+      hasPeer = false;
+      switchView('mira',range);
+      return;
+    }
+    if (!response.ok) throw Error('HTTP ' + response.status);
+    const result = await response.json();
+    if (current !== controller) return;
+    if (mode !== 'mira' && !result?.id && !result?.nodes) {
+      hasPeer = false;
+      switchView('mira',range);
+      return;
+    }
+    validateHistory(result,id);
+    hasPeer = Array.isArray(result.nodes) && result.nodes.includes('sg');
+    if (!hasPeer && mode !== 'mira') {
+      switchView('mira',range);
+      return;
+    }
+    sources[id] = result;
+    failed.delete(id);
+  } catch {
+    if (current !== controller) return;
+    failed.add(id);
+    if (sources[id]) sources[id] = {...sources[id], offline:true};
+  }
+  pending.delete(id);
+  data = mode === 'compare' ? compareHistory(sources, ranges[range], Math.floor(Date.now()/1000)) :
+                              sources[mode] || null;
+  render();
+}
+
 async function refresh() {
   clearTimeout(refreshTimer);
   controller?.abort();
@@ -435,24 +569,10 @@ async function refresh() {
   controller = current;
   const timeout = setTimeout(() => current.abort(), 12000);
   $('reload').classList.add('loading');
+  pending = new Set(selected());
+  if (!data) render();
   try {
-    const response = await fetch('./api/history?range=' + range, {cache: 'no-store', signal: current.signal});
-    if (response.status === 401) {
-      location.replace('./login');
-      return;
-    }
-    if (!response.ok) throw Error('HTTP ' + response.status);
-    const result = await response.json();
-    if (current !== controller) return;
-    if (!result.now || !result.step || !Array.isArray(result.points)) throw Error('Unexpected series');
-    data = result;
-    failed = false;
-    render();
-  } catch (error) {
-    if (current !== controller) return;
-    failed = true;
-    banner();
-    if (!data) render();
+    await Promise.all(selected().map(id => loadNode(id,current)));
   } finally {
     clearTimeout(timeout);
     if (current === controller) {
@@ -469,15 +589,10 @@ for (const [id, [name, glyph]] of Object.entries(pages)) {
   a.href = '#' + id;
   $('nav').append(a);
 }
+for (const id of modes) $('node-select').append(new Option(nodeName(id), id));
+$('node-select').onchange = () => switchView($('node-select').value, range);
 for (const id of Object.keys(ranges)) {
-  const button = btn('', id, () => {
-    if (id === range) return;
-    range = id;
-    failed = false;
-    data = null;
-    render();
-    refresh();
-  });
+  const button = btn('', id, () => switchView(mode, id));
   button.value = id;
   $('ranges').append(button);
 }
@@ -514,5 +629,4 @@ document.addEventListener('visibilitychange', () => {
   else if (!paused)
     refresh();
 });
-render();
 refresh();
