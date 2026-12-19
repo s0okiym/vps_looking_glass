@@ -41,11 +41,11 @@ export const ranges = {
 };
 const stat = (title, key, icon, color, detail, note) => ({title, key, icon, color, detail, note});
 const chart = (title, unit, series, note) => ({title, unit, series, note});
-const line = (name, key, color = 'mint') => ({name, key, color});
-const cpu = stat('CPU 使用率', 'cpu.busy', 'cpu', 'mint', 'load.1', '1 分钟负载');
-const memory = stat('内存使用率', 'mem.used_pct', 'memory', 'blue', 'mem.available', '可用');
+const line = (name, key, color = 'blue') => ({name, key, color});
+const cpu = stat('CPU 使用率', 'cpu.busy', 'cpu', 'blue', 'load.1', '1 分钟负载');
+const memory = stat('内存使用率', 'mem.used_pct', 'memory', 'mint', 'mem.available', '可用');
 const traffic = chart(
-    '网络吞吐', 'B/s', [line('接收', 'net.rx_bps'), line('发送', 'net.tx_bps', 'blue')], '主机外部网卡合计');
+    '网络吞吐', 'B/s', [line('接收', 'net.rx_bps'), line('发送', 'net.tx_bps', 'mint')], '主机外部网卡合计');
 const pressure = chart(
     '资源等待压力', '%',
     [
@@ -55,14 +55,14 @@ const pressure = chart(
     'PSI · 至少一个任务等待资源的时间占比');
 const rtt = id => chart(
     'TCP 往返时延', 'ms',
-    [line('P50', 'rtt.' + id + '.p50_ms'), line('P95', 'rtt.' + id + '.p95_ms', 'blue')],
+    [line('P50', 'rtt.' + id + '.p50_ms'), line('P95', 'rtt.' + id + '.p95_ms', 'mint')],
     '活跃连接 SRTT · ' + links[id] + ' · 汇总时取各次快照分位数的时间加权均值');
 const serviceCPU = key => chart(
     '服务 CPU 用量', '%',
     [line('CPU', 'svc.' + key + '.cpu'), line('CPU 压力', 'svc.' + key + '.cpu_some', 'amber')],
     services[key][0] + ' · 单核满载为 100%');
 const diskSpeed = chart(
-    '磁盘吞吐', 'B/s', [line('读取', 'disk.read_bps'), line('写入', 'disk.write_bps', 'blue')],
+    '磁盘吞吐', 'B/s', [line('读取', 'disk.read_bps'), line('写入', 'disk.write_bps', 'mint')],
     '系统盘 · 读写字节速率');
 const latency = (key, title, first, second) => chart(
     title, 'ms',
@@ -87,7 +87,7 @@ export function view(page, link, svc) {
               'TCP 往返时延', 'ms',
               [
                 line('公网 P50', 'rtt.edge.p50_ms'), line('公网 P95', 'rtt.edge.p95_ms', 'purple'),
-                line('隧道 P50', 'rtt.tunnel.p50_ms', 'blue')
+                line('隧道 P50', 'rtt.tunnel.p50_ms', 'mint')
               ],
               '公网 443 与 SSH 隧道分别采样。没有活跃连接时保留空缺。'),
           pressure
@@ -97,9 +97,9 @@ export function view(page, link, svc) {
     case 'network':
       return {
         stats: [
-          stat('已连接及待关闭', 'tcp.established', 'network', 'mint', 'tcp.passive_ps', '被动打开'),
+          stat('已连接及待关闭', 'tcp.established', 'network', 'blue', 'tcp.passive_ps', '被动打开'),
           stat('全机 TCP 重传', 'tcp.retrans_ps', 'repeat', 'amber', 'tcp.out_ps', '发出段'),
-          stat('接收速率', 'net.rx_bps', 'down', 'blue', 'net.rx_drop_ps', '接收丢弃'),
+          stat('接收速率', 'net.rx_bps', 'down', 'mint', 'net.rx_drop_ps', '接收丢弃'),
           stat('发送速率', 'net.tx_bps', 'up', 'purple', 'net.tx_drop_ps', '发送丢弃')
         ],
         charts: [
@@ -111,10 +111,10 @@ export function view(page, link, svc) {
           traffic,
           chart(
               '连接状态变化', '次/s',
-              [line('建立', net + 'established'), line('关闭', net + 'closed', 'blue')],
+              [line('建立', net + 'established'), line('关闭', net + 'closed', 'mint')],
               links[link] + ' · eBPF 事件速率'),
           chart(
-              'TCP 收发', '段/s', [line('接收', 'tcp.in_ps'), line('发出', 'tcp.out_ps', 'blue')],
+              'TCP 收发', '段/s', [line('接收', 'tcp.in_ps'), line('发出', 'tcp.out_ps', 'mint')],
               '主机 TCP 协议栈'),
           chart(
               'TCP 重传与复位', '段/s',
@@ -129,13 +129,13 @@ export function view(page, link, svc) {
         stats: [
           cpu, stat('CPU 等待压力', 'psi.cpu_some', 'pulse', 'amber', 'load.5', '5 分钟负载'),
           stat('虚拟机 Steal', 'cpu.steal', 'clock', 'purple', 'cpu.iowait', 'I/O 等待'),
-          stat('系统态用量', 'cpu.system', 'layers', 'blue', 'cpu.user', '用户态')
+          stat('系统态用量', 'cpu.system', 'layers', 'mint', 'cpu.user', '用户态')
         ],
         charts: [
           chart(
               '主机 CPU 用量', '%',
               [
-                line('用户态', 'cpu.user'), line('系统态', 'cpu.system', 'blue'),
+                line('用户态', 'cpu.user'), line('系统态', 'cpu.system', 'mint'),
                 line('Steal', 'cpu.steal', 'purple')
               ],
               '整机满载为 100%'),
@@ -147,7 +147,7 @@ export function view(page, link, svc) {
     case 'disk':
       return {
         stats: [
-          stat('系统盘使用率', 'disk.used_pct', 'disk', 'mint', 'disk.available', '可用空间'),
+          stat('系统盘使用率', 'disk.used_pct', 'disk', 'blue', 'disk.available', '可用空间'),
           stat('磁盘繁忙度', 'disk.util', 'pulse', 'amber', 'disk.await_ms', '平均等待'), memory,
           stat('交换区用量', 'mem.swap_used', 'layers', 'purple', 'mem.majfault_ps', '大缺页')
         ],
@@ -158,7 +158,7 @@ export function view(page, link, svc) {
               '每个采样区间的平均等待'),
           chart(
               '每秒 I/O 操作', 'IOPS',
-              [line('读取', 'disk.read_iops'), line('写入', 'disk.write_iops', 'blue')],
+              [line('读取', 'disk.read_iops'), line('写入', 'disk.write_iops', 'mint')],
               '系统盘 · 读写完成速率'),
           latency('block.read', '请求延迟', '读取', '写入'),
           chart(
@@ -166,7 +166,7 @@ export function view(page, link, svc) {
               [line('内存', 'psi.memory_some', 'purple'), line('I/O', 'psi.io_some', 'amber')],
               'PSI · 至少一个任务等待资源的时间占比'),
           chart(
-              '内存换页', 'B/s', [line('换入', 'mem.swap_in_bps'), line('换出', 'mem.swap_out_bps', 'blue')],
+              '内存换页', 'B/s', [line('换入', 'mem.swap_in_bps'), line('换出', 'mem.swap_out_bps', 'mint')],
               '主机交换区流量')
         ],
         footer: ['block']
@@ -174,14 +174,14 @@ export function view(page, link, svc) {
     case 'ai':
       return {
         stats: [
-          stat('服务 CPU 用量', s + 'cpu', 'cpu', 'mint', s + 'weight', '调度权重'),
-          stat('服务内存占用', s + 'memory', 'memory', 'blue', s + 'tasks', '任务数'),
+          stat('服务 CPU 用量', s + 'cpu', 'cpu', 'blue', s + 'weight', '调度权重'),
+          stat('服务内存占用', s + 'memory', 'memory', 'mint', s + 'tasks', '任务数'),
           stat('CPU 等待压力', s + 'cpu_some', 'clock', 'amber', s + 'throttled_ms_ps', '限流时间'),
           stat('I/O 等待压力', s + 'io_some', 'disk', 'purple', s + 'majfault_ps', '大缺页')
         ],
         charts: [
           serviceCPU(svc),
-          chart('服务内存用量', 'B', [line('内存', s + 'memory', 'blue')], services[svc][1] + '.service'),
+          chart('服务内存用量', 'B', [line('内存', s + 'memory', 'mint')], services[svc][1] + '.service'),
           chart(
               '服务资源压力', '%',
               [
@@ -190,7 +190,7 @@ export function view(page, link, svc) {
               ],
               '服务 cgroup · PSI 部分等待时间'),
           chart(
-              '服务磁盘吞吐', 'B/s', [line('读取', s + 'read_bps'), line('写入', s + 'write_bps', 'blue')],
+              '服务磁盘吞吐', 'B/s', [line('读取', s + 'read_bps'), line('写入', s + 'write_bps', 'mint')],
               '服务 cgroup · 块设备 I/O')
         ],
         footer: ['services', 'ai'],

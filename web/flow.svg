@@ -1,0 +1,23 @@
+<svg viewBox="0 0 1240 200" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+  <defs>
+    <linearGradient id="t" x1="0" x2="1" y1="0" y2="0">
+      <stop stop-color="#4781ff" stop-opacity="0"/>
+      <stop offset=".34" stop-color="#488aff" stop-opacity=".21"/>
+      <stop offset=".72" stop-color="#589bff" stop-opacity=".34"/>
+      <stop offset="1" stop-color="#5a67ed" stop-opacity=".06"/>
+    </linearGradient>
+    <path id="wave" d="M0 145C180 115 205 201 398 80S662 176 886 54 1103 130 1240 22" fill="none" stroke="url(#t)" stroke-width=".92"/>
+    <g id="band">
+      <use xlink:href="#wave"/>
+      <use xlink:href="#wave" transform="translate(0 5) skewY(-.1)"/>
+      <use xlink:href="#wave" transform="translate(0 10) skewY(-.2)"/>
+      <use xlink:href="#wave" transform="translate(0 15) skewY(-.3)"/>
+    </g>
+  </defs>
+  <use xlink:href="#band" transform="translate(0 -14)"/>
+  <use xlink:href="#band" transform="translate(0 6) skewY(-.4)"/>
+  <use xlink:href="#band" transform="translate(0 26) skewY(-.8)"/>
+  <use xlink:href="#band" transform="translate(0 46) skewY(-1.2)"/>
+  <use xlink:href="#band" transform="translate(0 66) skewY(-1.6)"/>
+  <use xlink:href="#band" transform="translate(0 86) skewY(-2)"/>
+</svg>

@@ -39,11 +39,24 @@ type panel struct {
 	data         feed
 	node, kernel string
 	publicHost   string
+	link         *linkAccess
 	mu           sync.Mutex
 	cache        map[string]cached
 }
 
-func (s *panel) history(w http.ResponseWriter, r *http.Request) {
+// Diagnostic commands may target arbitrary systemd units. Keep the eight
+// documented names used by the dashboard, but never publish custom targets.
+func publicUnit(unit string) string {
+	switch unit {
+	case "", "multiple", "mira-tts.service", "mira-voicedesign.service", "mira-sfx.service",
+		"llama-qwen9b.service", "voice-design-studio.service", "nginx.service", "xray.service", "mira-sg-tunnel.service":
+		return unit
+	default:
+		return "other"
+	}
+}
+
+func (s *panel) history(w http.ResponseWriter, r *http.Request, readOnly bool) {
 	key := r.URL.Query().Get("range")
 	if key == "" {
 		key = "15m"
@@ -55,17 +68,37 @@ func (s *panel) history(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now().Unix()
 	last, notices := s.data.snapshot(now)
-	// A single query per window, shared by all viewers. Serve the live point
-	// separately so an extended historical view never hides a probe outage.
+	// Keep public and private encoded windows separate. snapshot returns
+	// copies of the latest point and notices, leaving the private feed intact.
+	node, kernel := s.node, s.kernel
+	if readOnly {
+		key = "public:" + key
+		node, kernel = "Linux", ""
+		last.Unit = publicUnit(last.Unit)
+	}
+	for i, notice := range notices {
+		if notice.unit != "" {
+			unit := notice.unit
+			if readOnly {
+				unit = publicUnit(unit)
+			}
+			notices[i].Message += " " + unit
+		}
+	}
 	s.mu.Lock()
 	page := s.cache[key]
 	if page.until <= now || len(page.data) == 0 {
 		points, err := s.db.History((now-v.duration)/v.step*v.step, now, v.step)
 		if err != nil {
 			log.Printf("read history: %v", err)
-			notices = append(notices, alert{now, "warn", "历史数据暂不可用"})
+			notices = append(notices, alert{T: now, Level: "warn", Message: "历史数据暂不可用"})
 			page.data = []byte("[]")
 		} else {
+			if readOnly {
+				for i := range points {
+					points[i].Unit = publicUnit(points[i].Unit)
+				}
+			}
 			page.data, _ = json.Marshal(points)
 			page.until = now + min(v.step, 60)
 			if len(points) < 2 {
@@ -76,14 +109,15 @@ func (s *panel) history(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 	meta, err := json.Marshal(struct {
-		Node   string       `json:"node"`
-		Kernel string       `json:"kernel"`
-		CPUs   int          `json:"cpus"`
-		Now    int64        `json:"now"`
-		Step   int64        `json:"step"`
-		Alerts []alert      `json:"alerts"`
-		Latest record.Point `json:"latest"`
-	}{s.node, s.kernel, runtime.NumCPU(), now, v.step, notices, last})
+		Node     string       `json:"node"`
+		Kernel   string       `json:"kernel"`
+		CPUs     int          `json:"cpus"`
+		Now      int64        `json:"now"`
+		Step     int64        `json:"step"`
+		Alerts   []alert      `json:"alerts"`
+		Latest   record.Point `json:"latest"`
+		ReadOnly bool         `json:"readonly"`
+	}{node, kernel, runtime.NumCPU(), now, v.step, notices, last, readOnly})
 	if err != nil {
 		http.Error(w, "指标无法编码", 500)
 		return
@@ -108,9 +142,19 @@ func (s *panel) history(w http.ResponseWriter, r *http.Request) {
 func (s *panel) routes() http.Handler {
 	var public http.Handler
 	if s.publicHost != "" {
-		public = http.StripPrefix(publicPrefix, s.serve(newPublicAuth(s.password)))
+		a := newPublicAuth(s.password)
+		if s.link != nil {
+			public = s.linkRoutes(a)
+		} else {
+			public = s.serve(a)
+		}
+		public = http.StripPrefix(publicPrefix, public)
 	}
-	return entrypoints(s.serve(s.auth), public, s.publicHost)
+	return entrypoints(s.serve(s.auth), public, s.publicHost, s.link != nil)
+}
+
+func loginAsset(name string) bool {
+	return name == "/brand.svg" || name == "/login.css" || name == "/theme.css" || name == "/theme.js"
 }
 
 func (s *panel) serve(a *auth) http.Handler {
@@ -135,7 +179,7 @@ func (s *panel) serve(a *auth) http.Handler {
 			http.Error(w, "请重新登录", http.StatusUnauthorized)
 			return
 		}
-		s.history(w, r)
+		s.history(w, r, false)
 	})
 	files := http.FileServer(http.FS(assets.Files))
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
@@ -144,7 +188,7 @@ func (s *panel) serve(a *auth) http.Handler {
 			http.Redirect(w, r, a.prefix+"/login", http.StatusSeeOther)
 			return
 		}
-		if name != "/brand.svg" && name != "/login.css" && !a.valid(r) {
+		if !loginAsset(name) && !a.valid(r) {
 			http.Redirect(w, r, a.prefix+"/login", http.StatusSeeOther)
 			return
 		}
@@ -178,7 +222,20 @@ func Run(parent context.Context) error {
 	if host != "" && (len(host) > 253 || !hostPattern.MatchString(host) || host == "localhost") {
 		return fmt.Errorf("VLG_PUBLIC_HOST must be an exact lowercase DNS host without a scheme, port or path")
 	}
-	p := panel{auth: newAuth(pw), publicHost: host, db: db, node: node, kernel: strings.TrimSpace(string(kernel)), cache: make(map[string]cached)}
+	p := panel{
+		auth: newAuth(pw), publicHost: host,
+		db: db, node: node, kernel: strings.TrimSpace(string(kernel)), cache: make(map[string]cached),
+	}
+	if os.Getenv("VLG_PUBLIC_LINK") == "1" {
+		if host == "" {
+			return fmt.Errorf("VLG_PUBLIC_LINK requires VLG_PUBLIC_HOST")
+		}
+		p.link, err = openLinks(os.Getenv("CREDENTIALS_DIRECTORY"), "/var/lib/vlg/sessions.db")
+		if err != nil {
+			return fmt.Errorf("opening link authorization: %w", err)
+		}
+		defer p.link.db.Close()
+	}
 	c, err := listen()
 	if err != nil {
 		return err

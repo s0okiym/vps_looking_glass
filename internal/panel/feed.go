@@ -20,6 +20,7 @@ type alert struct {
 	T       int64  `json:"t"`
 	Level   string `json:"level"`
 	Message string `json:"message"`
+	unit    string // formatted only after selecting the viewer's access level
 }
 
 type feed struct {
@@ -38,7 +39,10 @@ func (f *feed) update(p record.Point, writeErr error) {
 		f.faults = make(map[string]bool)
 		f.since = make(map[string]int64)
 	}
-	add := func(level, msg string) { f.notices = append(f.notices, alert{p.T, level, msg}) }
+	add := func(level, msg string) { f.notices = append(f.notices, alert{T: p.T, Level: level, Message: msg}) }
+	diagnostic := func(msg, unit string) {
+		f.notices = append(f.notices, alert{T: p.T, Level: "info", Message: msg, unit: unit})
+	}
 	check := func(name string, bad bool, delay int64, msg string) {
 		if bad {
 			if _, found := f.since[name]; !found {
@@ -65,10 +69,10 @@ func (f *feed) update(p record.Point, writeErr error) {
 	for mode, label := range map[string]string{"sched": "调度诊断", "block": "磁盘诊断"} {
 		key := "probe." + mode
 		if p.M[key] > 0 && f.last.M[key] == 0 {
-			add("info", label+"开始 "+p.Unit)
+			diagnostic(label+"开始", p.Unit)
 		}
 		if p.M[key] == 0 && f.last.M[key] > 0 {
-			add("info", label+"结束 "+f.last.Unit)
+			diagnostic(label+"结束", f.last.Unit)
 		}
 	}
 	check("历史写入", writeErr != nil, 0, "历史写入失败，当前仅显示实时数据")
@@ -90,7 +94,7 @@ func (f *feed) snapshot(now int64) (record.Point, []alert) {
 	defer f.mu.RUnlock()
 	a := []alert{}
 	if f.last.T == 0 || now-f.last.T > 15 {
-		a = append(a, alert{now, "warn", "暂无新采样，请检查采集服务"})
+		a = append(a, alert{T: now, Level: "warn", Message: "暂无新采样，请检查采集服务"})
 	}
 	for i := len(f.notices) - 1; i >= 0; i-- {
 		a = append(a, f.notices[i])

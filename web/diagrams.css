@@ -1,0 +1,65 @@
+/* Each diagram selects its layout by the article width, independently of
+   the navigation or sidebar. All geometry and labels are native SVG. */
+.vlg-diagram {
+  container-type:inline-size;
+  margin:1.55em 0;
+  overflow:hidden;
+  border:1px solid var(--line);
+  border-radius:15px;
+  background-color:var(--surface);
+  background-image:radial-gradient(color-mix(in srgb, var(--line) 75%, transparent) .8px, transparent .9px);
+  background-size:16px 16px;
+}
+.vlg-diagram svg {
+  display:block;
+  width:100%;
+  height:auto;
+  margin:auto;
+  font-family:var(--font);
+}
+.vlg-diagram figcaption {
+  margin:0;
+  padding:12px 17px;
+  font-size:13px;
+  line-height:1.65;
+  color:var(--muted);
+  border-top:1px solid var(--line);
+  background:var(--surface);
+}
+.vlg-diagram .vlg-wide { max-width:824px }
+.vlg-diagram .vlg-narrow { display:none; max-width:390px }
+.vlg-diagram .vg-blue { color:var(--accent) }
+.vlg-diagram .vg-green { color:var(--green) }
+.vlg-diagram .vg-violet { color:var(--violet) }
+.vlg-diagram .vg-box {
+  fill:color-mix(in srgb, currentColor 5%, var(--surface));
+  stroke:color-mix(in srgb, currentColor 38%, var(--line));
+  stroke-width:1.3;
+}
+.vlg-diagram .vg-title { fill:var(--fg); font-size:17px; font-weight:650 }
+.vlg-diagram .vg-note { fill:var(--secondary, var(--muted)); font-size:14px }
+.vlg-diagram .vg-tag { fill:currentColor; font-size:14px; font-weight:580 }
+.vlg-diagram .vg-wire,
+.vlg-diagram .vg-icon {
+  fill:none;
+  stroke:currentColor;
+  stroke-width:1.75;
+  stroke-linejoin:round;
+  stroke-linecap:round;
+}
+.vlg-diagram .vg-icon { stroke-width:2.2 }
+.vlg-diagram .vg-head { fill:currentColor }
+.vlg-timelines { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)) }
+.vlg-timelines svg { max-width:405px }
+.vlg-timelines svg + svg { border-left:1px solid var(--line) }
+.vlg-timelines .vg-quiet { fill:var(--divider, var(--line)) }
+.vlg-timelines .vg-active { fill:color-mix(in srgb, var(--green) 15%, var(--surface)) }
+.vlg-timelines .vg-focus { fill:color-mix(in srgb, currentColor 17%, var(--surface)) }
+@container (max-width:620px) {
+  .vlg-diagram .vlg-wide { display:none }
+  .vlg-diagram .vlg-narrow { display:block }
+  .vlg-diagram .vg-title { font-size:16px }
+  .vlg-diagram .vg-tag { font-size:13px }
+  .vlg-timelines { grid-template-columns:minmax(0,1fr) }
+  .vlg-timelines svg + svg { border-left:0; border-top:1px solid var(--line) }
+}

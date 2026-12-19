@@ -25,6 +25,10 @@ systemctl status vlg-agent vlg-web
 
 安装脚本在本地创建两个系统账号，安装二进制、服务单元和随机口令，并启用开机启动。更新时重新构建、再运行安装脚本，保留原口令和数据库。仅重启这两个服务。安装前请检查服务名称和端口映射是否适合当前主机。
 
+### 使用面板
+
+首次访问采用浅色主题。右上角的日月按钮可在明暗主题间切换，选择保存在当前浏览器中，面板和文档共用。趋势图右上角可放大单图，方向键联动查看采样，按 Esc 关闭。点击顶部“技术文档”可打开[实现说明](web/guide.html)，其中包含数据流和调度等待的 SVG 图、指标解释、排查示例与源码链接。
+
 ### 登录
 
 Web 端仅监听服务器的 `127.0.0.1:19090`。在工作电脑上将 `my-server` 换为自己的 SSH 别名。
@@ -33,7 +37,7 @@ Web 端仅监听服务器的 `127.0.0.1:19090`。在工作电脑上将 `my-serve
 ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:19090:127.0.0.1:19090 my-server
 ```
 
-保持该终端连接，在另一个终端通过 `ssh -t my-server 'sudo /usr/local/bin/vlg password'` 获取口令，打开 [本地面板](http://127.0.0.1:19090/)。若本地端口已占用，可以改变转发参数中的第一个端口。口令不放进 URL。默认只接受本机 Host 和同源表单，使用 HttpOnly、SameSite=Strict 会话，12 小时到期。重启 Web 服务会清空会话。
+保持该终端连接，在另一个终端通过 `ssh -t my-server 'sudo /usr/local/bin/vlg password'` 获取口令，打开 [本地面板](http://127.0.0.1:19090/)。若本地端口已占用，可以改变转发参数中的第一个端口。口令不放进 URL。默认只接受本机 Host 和同源表单，使用 HttpOnly、SameSite=Strict 会话，12 小时到期。重启 Web 服务会清空本地口令会话。
 
 ### 可选的 HTTPS 公网入口
 
@@ -42,9 +46,36 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:19090:127.0.0.1:19090 my-server
 1. 备份现有配置，确认站点没有使用 `/looking-glass/`。在 `/etc/vlg/web.env` 中写入 `VLG_PUBLIC_HOST=monitor.example.org`，域名使用小写，无端口和路径。文件应由 root 持有，权限 0600。执行 `sudo systemctl restart vlg-web`。
 2. 将 [限速配置](deploy/nginx/vlg-limits.conf) 安装到 Nginx 的 `http` 上下文中，例如 `/etc/nginx/conf.d/vlg-limits.conf`。将 [路由配置](deploy/nginx/vlg-location.conf) 中的示例域名全部替换，保存为 `/etc/nginx/snippets/vlg-location.conf`。只在对应的 HTTPS `server` 块中添加 `include /etc/nginx/snippets/vlg-location.conf;`。代理必须固定 Host 和 HTTPS 协议头，保留原始请求路径。
 3. 执行 `sudo nginx -t && sudo systemctl reload nginx`。用无痕窗口访问 `https://monitor.example.org/looking-glass/`，应进入口令页。确认匿名访问 `/looking-glass/api/history` 返回 401，登录后可查历史，退出后再次返回 401。
-4. 关闭公网入口时删除该站点的 include，检查配置后重载 Nginx。移除 `VLG_PUBLIC_HOST` 并重启 `vlg-web`，即可只保留本机访问。确认没有其他引用后可移除两个 Nginx 配置文件。
+4. 关闭公网入口时删除该站点的 include，检查配置后重载 Nginx。若已启用下文的链接授权，先移除对应的 systemd 配置片段并执行 `sudo systemctl daemon-reload`。移除 `VLG_PUBLIC_HOST` 并重启 `vlg-web`，即可只保留本机访问。确认没有其他引用后可移除两个 Nginx 配置文件。
 
-公网和本机共用同一个随机口令，各自管理会话和失败次数。公网会话有效期为 2 小时，Cookie 启用 Secure、HttpOnly 和 SameSite=Strict。口令泄露会暴露内核版本、服务负载和历史指标，请及时轮换。网页仅提供查看功能，诊断命令仍需在服务器上运行。模板针对无法可靠识别访客 IP 的环境，对全站面板和登录请求分别设置共享限额。大量请求可能让正常登录也收到 429，此时可通过 SSH 入口访问。
+默认口令模式下，公网和本机共用同一个随机口令，各自管理会话和失败次数。公网会话有效期为 2 小时，Cookie 启用 Secure、HttpOnly 和 SameSite=Strict。口令泄露会暴露内核版本、服务负载和历史指标，请及时轮换。网页仅提供查看功能，诊断命令仍需在服务器上运行。模板针对无法可靠识别访客 IP 的环境，对全站面板和登录请求分别设置共享限额。大量请求可能让正常登录也收到 429，此时可通过 SSH 入口访问。
+
+### 可选的链接授权
+
+如需在公网通过专属链接授权浏览器，先配置上面的 HTTPS 入口及最新限速模板，再执行下列步骤。SSH 本地入口继续使用原有口令。服务器仅在启用配置片段且能读取独立凭据时启用此模式。
+
+```bash
+sudo sh -ec 'umask 077; set -C; openssl rand -hex 32 > /etc/vlg/link-key'
+sudo install -Dm644 deploy/link-access.conf /etc/systemd/system/vlg-web.service.d/link-access.conf
+sudo systemctl daemon-reload
+sudo systemctl restart vlg-web
+```
+
+在可信终端中打印专属链接，替换下面的示例域名。链接可重复授权，请妥善保管，不要写入仓库或日志。
+
+```bash
+sudo sh -c 'printf "https://monitor.example.org/looking-glass/#key=%s\n" "$(cat /etc/vlg/link-key)"'
+```
+
+- 首次打开链接时，浏览器移除地址栏的片段，通过同源 HTTPS POST 将 key 交给 `api/session/claim`。后续收藏普通面板地址即可。无会话的浏览器只能看到引导页，历史 API 返回 401。
+- 每个浏览器的授权固定为 400 天。Cookie 使用 Secure、HttpOnly、SameSite=Strict，路径为 `/looking-glass/`。服务器按最初的截止时间校验，不随访问延长。清除 Cookie、退出、授权到期或更换浏览器后需再次使用链接。
+- `/var/lib/vlg/sessions.db` 保存令牌与凭据的摘要和过期时间，最多保留 64 个会话，重启后仍可使用。点击退出仅撤销当前会话。链接授权的面板隐藏主机名、内核版本和未列入展示清单的诊断目标，仍会展示服务资源、告警和网络趋势。
+- 链接泄露时，执行下列命令轮换 key 并使旧会话失效，再分发新链接。切回公网口令模式时移除 `link-access.conf`，重新加载 systemd 配置并重启 Web 服务。若将来再次启用，先更换 key 避免恢复旧授权。
+
+```bash
+sudo sh -ec 'umask 077; openssl rand -hex 32 > /etc/vlg/link-key.next && mv /etc/vlg/link-key.next /etc/vlg/link-key'
+sudo systemctl restart vlg-web
+```
 
 ### 诊断
 
@@ -69,7 +100,7 @@ sudo bpftool prog show | grep vlg_   # 正常情况下没有本项目残留
 
 恢复时用 `sudo systemctl enable --now vlg-web vlg-agent`。回退代码时在单独的检出目录构建选定版本，执行该版本安装脚本。保留数据库前请确认格式兼容，备份运行中的数据库可用 SQLite 的在线备份功能。不要单独复制打开的主库文件。
 
-轮换口令会注销所有已有会话。只在主机上执行，避免记录口令。
+轮换口令会注销已有的口令会话。链接授权使用独立凭据，轮换方法见上节。只在主机上执行，避免记录口令。
 
 ```bash
 sudo sh -ec 'umask 077; openssl rand -hex 18 > /etc/vlg/password.next && mv /etc/vlg/password.next /etc/vlg/password'

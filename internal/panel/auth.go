@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// No third-party assets, URL credentials, persistent sessions or access logs.
+// The public mount never accepts authentication keys in request URLs.
 const publicPrefix = "/looking-glass"
 
 type auth struct {
@@ -112,7 +112,7 @@ var hostPattern = regexp.MustCompile(`^([a-z0-9][a-z0-9-]{0,62}\.)+[a-z][a-z0-9-
 
 // A reverse proxy must overwrite Host and X-Forwarded-Proto. Do not rely on
 // caller-provided X-Forwarded-Host, X-Real-IP or X-Forwarded-For.
-func entrypoints(local, public http.Handler, publicHost string) http.Handler {
+func entrypoints(local, public http.Handler, publicHost string, linkMode bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self'; script-src 'self'; frame-ancestors 'none'; form-action 'self'; object-src 'none'; base-uri 'none'")
 		w.Header().Set("Cache-Control", "no-store")
@@ -128,9 +128,11 @@ func entrypoints(local, public http.Handler, publicHost string) http.Handler {
 			w.Header().Set("X-Frame-Options", "DENY")
 			w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 			site := r.Header.Get("Sec-Fetch-Site")
-			// Links from outside may open the login page, but cannot submit
-			// forms, embed resources or read API responses.
-			landing := r.Method == http.MethodGet && (r.URL.Path == publicPrefix+"/" || r.URL.Path == publicPrefix+"/login")
+			// Permit bookmarked pages, including legacy login URLs. Assets and
+			// metrics remain same-origin even when link access is enabled.
+			page := r.URL.Path
+			landing := r.Method == http.MethodGet && (page == publicPrefix+"/" || page == publicPrefix+"/login" ||
+				(linkMode && (page == publicPrefix+"/login.html" || page == publicPrefix+"/guide.html")))
 			if r.Header.Get("X-Forwarded-Proto") != "https" ||
 				(origin != "" && origin != "https://"+publicHost) ||
 				(r.Method == http.MethodPost && origin == "") ||

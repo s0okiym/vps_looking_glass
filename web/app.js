@@ -3,6 +3,11 @@ import {clock, format, formatted, links, pages, ranges, services, unitFor, view}
 
 const $ = id => document.getElementById(id);
 const icons = {
+  book: 'M12 6c-3-2-6-2-10-2v15c4 0 7 0 10 2 3-2 6-2 10-2V4c-4 0-7 0-10 2v15',
+  server: 'M3 4h18v6H3z M3 14h18v6H3z M6 7h1M6 17h1',
+  expand: 'M4 10V4h6M14 4h6v6M20 14v6h-6M10 20H4v-6',
+  sound: 'M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4',
+  globe: 'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0m0 0h18M12 3c-5 5-5 13 0 18 5-5 5-13 0-18',
   grid: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   network: 'M9 2h6v5H9z M3 17h6v5H3z M15 17h6v5h-6z M12 7v5M6 17v-5h12v5',
   cpu: 'M5 5h14v14H5z M9 9h6v6H9z M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3',
@@ -95,7 +100,7 @@ function heading() {
   $('node').textContent = data.node || 'Linux';
   $('cores').textContent = data.cpus ? data.cpus + ' vCPU' : '';
   $('kernel').textContent = data.kernel ? 'Linux ' + data.kernel : '';
-  $('updated').textContent = latest() ? '最新采样 ' + clock(latest().t, true) : '等待第一条采样';
+  $('updated').textContent = latest() ? '更新于 ' + clock(latest().t) : '等待第一条采样';
   const n = data.points.length;
   const span = n ? Math.max(0, data.points.at(-1).t - data.points[0].t) : 0;
   const gaps = Math.max(0, Math.round(span / data.step) + 1 - n);
@@ -145,16 +150,43 @@ function picker(kind) {
 function statsCard(s, i, frame, m) {
   const [digits, unit] = formatted(m[s.key], unitFor(s.key));
   return el(
-      'article', 'card stat ' + s.color, el('div', 'kpi-label', icon(s.icon), el('h2', '', s.title)),
+      'article', 'card stat ' + s.color, el('div', 'kpi-label', el('span', 'stat-icon', icon(s.icon)), el('h2', '', s.title)),
       el('div', 'kpi-main', el('strong', '', digits, el('small', '', unit)), spark(data.points, s, i, frame)),
       el('div', 'detail', s.note, el('span', '', metric(m, s.detail))));
 }
-function makeChart(spec) {
+// Enlarged charts keep the same range and cursor controls as their source.
+// Refresh the open dialog in place so its close button retains keyboard focus.
+let enlarged = null;
+function showChart(charts, frame) {
+  const index = charts.findIndex(c => c.spec.title === enlarged);
+  if (index < 0) {
+    $('zoom').close();
+    return;
+  }
+  const spec = charts[index].spec;
+  $('zoom-title').textContent = spec.title;
+  const entry = makeChart(spec, true);
+  $('zoom-content').replaceChildren(entry.card);
+  if (!$('zoom').open) $('zoom').showModal();
+  linkCharts([entry], data.points, frame, true);
+}
+
+function makeChart(spec, expanded = false) {
   const graph = el('div', 'graph');
   const legend = spec.series.map(() => el('strong'));
   const label = el('span', 'chart-time');
+  const title = el('div', 'title', el('h2', '', expanded ? '采样范围 · ' + range : spec.title), label);
+  if (!expanded) {
+    const button = btn('expand', icon('expand'), () => {
+      enlarged = spec.title;
+      render();
+    });
+    button.title = '放大查看' + spec.title;
+    button.setAttribute('aria-label', button.title);
+    title.append(button);
+  }
   const card =
-      el('article', 'card plot', el('div', 'title', el('h2', '', spec.title), label),
+      el('article', 'card plot', title,
          el('div', 'legend',
             ...spec.series.map((s, i) => el('span', s.color, el('i'), el('span', '', s.name), legend[i]))),
          graph, el('p', 'note', spec.note));
@@ -188,13 +220,29 @@ function groupPanel(kind, m) {
         window.scrollTo(0, 0)
       }
     });
-    if (!isNet) name.title = services[k][1] + '.service';
+    if (!isNet) {
+      name.title = services[k][1] + '.service';
+      const glyphs = {
+        tts: 'sound', llm: 'ai', design: 'layers', sfx: 'pulse',
+        studio: 'grid', nginx: 'globe', xray: 'network', tunnel: 'command'
+      };
+      name.prepend(icon(glyphs[k]));
+    }
     if (page !== 'overview' && k === (isNet ? link : svc)) name.classList.add('selected');
     const keys = isNet ? ['count', 'samples', 'p50_ms', 'p95_ms'] : [
       'cpu', 'memory', 'cpu_some', 'io_some',
       ...(compact ? [] : ['weight', 'tasks', 'throttled_ms_ps', 'majfault_ps'])
     ];
-    const row = [name, ...keys.map(field => metric(m, id + field))];
+    const row = [name, ...keys.map(field => {
+      const key = id + field;
+      if (field !== 'memory' || !Number.isFinite(m[key]) || !(m['mem.total'] > 0)) return metric(m, key);
+      const meter = el('meter');
+      meter.max = m['mem.total'];
+      meter.value = m[key];
+      meter.title = '占主机内存 ' + format(100 * meter.value / meter.max, '%');
+      meter.setAttribute('aria-label', meter.title);
+      return el('span', 'usage', meter, metric(m, key));
+    })];
     if (isNet)
       for (const field of ['retrans', 'synack', 'established', 'closed'])
         row.push(metric(m, 'net.' + k + '.' + field));
@@ -205,12 +253,14 @@ function groupPanel(kind, m) {
       '短连接可能错过采样。重传为事件速率，无法据此计算丢包率。公网 443 包含网站和代理连接。' :
       '服务 CPU 按单核 100% 计算。压力为 cgroup PSI 部分等待时间占比。';
   return el(
-      'article', 'card list',
+      'article', 'card list' + (compact ? ' compact-table' : ''),
       el('div', 'title', el('h2', '', title), el('span', 'muted', '点击名称查看趋势')), table(labels, rows),
       el('p', 'note', note));
 }
 
 function probePanel(m) {
+  const guide = el('a', 'probe-link', 'eBPF 技术文档 →');
+  guide.href = './guide.html';
   const rows = [
     ['net', 'TCP 网络', '常驻', '未挂载'], ['tunnel', 'SSH 隧道端口', '已识别', '未识别'],
     ['sched', '线程调度', '诊断中', '待命'], ['block', '块设备', '诊断中', '待命']
@@ -227,7 +277,7 @@ function probePanel(m) {
                                    'muted'));
   });
   return el(
-      'article', 'card list', el('div', 'title', el('h2', '', '采集状态'), chip('eBPF', 'blue')),
+      'article', 'card list', el('div', 'title', el('h2', '', '采集状态'), guide),
       el('ul', 'probes', ...rows), el('p', 'note', '调度和块设备诊断按需挂载 60 秒，结束后保留历史记录。'),
       btn('link', '查看告警与事件 →', () => $('drawer').showModal()));
 }
@@ -360,7 +410,7 @@ function render() {
   const m = latest()?.m || {};
   const frame = timeFrame(data.points, ranges[range], data.step, data.now);
   const stats = el('div', 'stats', ...spec.stats.map((s, i) => statsCard(s, i, frame, m)));
-  const charts = spec.charts.map(makeChart);
+  const charts = spec.charts.map(spec => makeChart(spec));
   const plots = el('div', 'plots', ...charts.map(c => c.card));
   const compact = page === 'overview' || page === 'ai';
   const after = el('div', compact ? 'panels compact' : 'panels', ...spec.footer.map(k => panel(k, m)));
@@ -368,6 +418,7 @@ function render() {
   if (spec.select) parts.unshift(picker(spec.select));
   $('content').replaceChildren(...parts);
   linkCharts(charts, data.points, frame);
+  if (enlarged) showChart(charts, frame);
   if (scrolled) document.querySelector('.scroll')?.scrollTo(scrolled, 0);
   if (hadPicker) $('scope')?.focus({preventScroll: true});
 }
@@ -430,6 +481,12 @@ for (const id of Object.keys(ranges)) {
   button.value = id;
   $('ranges').append(button);
 }
+$('zoom').onclose = () => {
+  const button = Array.from(document.querySelectorAll('.expand')).find(b => b.title === '放大查看' + enlarged);
+  enlarged = null;
+  $('zoom-content').replaceChildren();
+  button?.focus({preventScroll: true});
+};
 $('alerts').onclick = () => $('drawer').showModal();
 $('reload').onclick = refresh;
 $('pause').onclick = () => {
@@ -442,6 +499,7 @@ $('pause').onclick = () => {
     refresh();
 };
 window.addEventListener('hashchange', () => {
+  if ($('zoom').open) $('zoom').close();
   page = pageFromHash();
   render();
   window.scrollTo(0, 0);

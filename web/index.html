@@ -3,21 +3,25 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0a101b">
+  <meta name="theme-color" content="#f4f7fc">
   <title>系统总览 · Looking Glass</title>
   <link rel="icon" href="./brand.svg">
+  <script src="./theme.js"></script>
+  <script src="./access.js" defer></script>
+  <link rel="stylesheet" href="./theme.css">
   <link rel="stylesheet" href="./style.css">
   <script type="module" src="./app.js"></script>
 </head>
 <body>
-  <header>
+  <header class="masthead">
     <div class="wrap bar">
-      <a class="brand" href="#overview"><img src="./brand.svg" alt="" width="34" height="34">Looking Glass</a>
+      <a class="brand" href="#overview"><img src="./brand.svg" alt="" width="36" height="36">Looking Glass</a>
       <nav id="nav" aria-label="监控视图"></nav>
       <div class="actions">
-        <span class="live" id="live" role="status">正在连接</span>
+        <a class="doc-link" href="./guide.html" title="eBPF 技术文档"><span data-icon="book"></span>技术文档</a>
+        <button id="theme" type="button" aria-label="切换主题"></button>
         <button id="alerts" aria-label="查看告警" title="查看告警"><span data-icon="bell"></span><span id="badge" hidden></span></button>
-        <form action="./logout" method="post">
+        <form id="logout" action="./logout" method="post">
           <button title="退出登录" aria-label="退出登录"><span data-icon="logout"></span></button>
         </form>
       </div>
@@ -26,8 +30,8 @@
   <main class="wrap">
     <div class="heading">
       <div>
-        <h1 id="title">系统总览</h1>
-        <div class="meta"><span id="node">Linux</span><span id="cores"></span><span id="kernel"></span></div>
+        <div class="headline"><h1 id="title">系统总览</h1><span class="live" id="live" role="status">正在连接</span></div>
+        <div class="meta"><span data-icon="server"></span><span id="node">Linux</span><span id="cores"></span><span id="kernel"></span><span id="updated">等待第一条采样</span></div>
       </div>
       <div class="controls">
         <div id="ranges" role="group" aria-label="历史范围"></div>
@@ -38,7 +42,7 @@
     <div id="warning" role="status" hidden></div>
     <div id="content"><p class="standby">正在读取系统指标…</p></div>
     <noscript>监控面板需要启用 JavaScript。</noscript>
-    <footer><span id="updated">等待第一条采样</span><span id="coverage"></span><span id="zone"></span></footer>
+    <footer><span id="coverage"></span><span id="zone"></span></footer>
   </main>
   <dialog id="drawer" aria-labelledby="dialog-heading">
     <div class="dialog-top">
@@ -46,6 +50,13 @@
       <form method="dialog"><button title="关闭" aria-label="关闭"><span data-icon="close"></span></button></form>
     </div>
     <div id="events"></div>
+  </dialog>
+  <dialog id="zoom" aria-labelledby="zoom-title">
+    <div class="dialog-top">
+      <h2 id="zoom-title"></h2>
+      <form method="dialog"><button title="关闭" aria-label="关闭"><span data-icon="close"></span></button></form>
+    </div>
+    <div id="zoom-content"></div>
   </dialog>
 </body>
 </html>

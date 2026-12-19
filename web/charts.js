@@ -45,7 +45,7 @@ function plot(root, id, points, metric, frame, fill) {
   }
   flush();
 
-  const group = svg('g', {class: metric.color});
+  const group = svg('g', {class: metric.color + ' series'});
   if (areas.length) {
     const gradient = svg('linearGradient', {id, x1: '0%', x2: '0%', y1: '0%', y2: '100%'});
     gradient.append(
@@ -67,11 +67,18 @@ function plot(root, id, points, metric, frame, fill) {
     points.append(...dots);
     group.append(points);
   }
+  const latest = points.at(-1);
+  if (latest && Number.isFinite(latest.m[metric.key]) && frame.end - latest.t <= step * 1.6) {
+    group.append(svg('circle', {
+      cx: x(latest.t), cy: y(latest.m[metric.key]), r: 3.2,
+      stroke: 'var(--surface)', 'stroke-width': 1.3, fill: 'currentColor'
+    }));
+  }
   root.append(group);
 }
 
 export function spark(points, metric, id, frame) {
-  const node = svg('svg', {class: 'spark', viewBox: '0 0 100 40', 'aria-hidden': 'true'});
+  const node = svg('svg', {class: 'spark', viewBox: '0 0 118 42', 'aria-hidden': 'true'});
   let min = Infinity, max = -Infinity;
   for (const p of points) {
     const value = p.m[metric.key];
@@ -82,13 +89,13 @@ export function spark(points, metric, id, frame) {
   }
   if (min === Infinity) return node;
   const base = Math.max(0, min - (max - min) * .3);
-  const x = t => 3 + (t - frame.start) * 94 / frame.width;
+  const x = t => 4 + (t - frame.start) * 110 / frame.width;
   const y = v => max === min ? 25 : 35 - (v - base) / (max - base) * 30;
-  plot(node, 'spark' + id, points, metric, {x, y, bottom: 39, step: frame.step}, true);
+  plot(node, 'spark' + id, points, metric, {x, y, bottom: 40, step: frame.step, end: frame.start + frame.width}, true);
   return node;
 }
 
-function seriesChart(entry, id, points, frame) {
+function seriesChart(entry, id, points, frame, expanded) {
   const {series, unit, targetUnit} = entry.spec;
   // Preserve the time axis and gaps while excluding samples of other units.
   if (targetUnit) points = points.map(p => p.unit === targetUnit ? p : {t: p.t, m: {}});
@@ -96,7 +103,8 @@ function seriesChart(entry, id, points, frame) {
   const width = Math.max(220, host.clientWidth);
   const left = width < 390 ? 64 : 77;
   const right = width - 9;
-  const top = 14, bottom = 157, height = 191;
+  const height = host.clientHeight || 200;
+  const top = 14, bottom = height - 33;
   let max = 0, available = 0;
   const counts = series.map(() => 0);
   for (const point of points) {
@@ -118,7 +126,7 @@ function seriesChart(entry, id, points, frame) {
     tabindex: '0',
     'aria-label': entry.spec.title + '。使用左右方向键查看采样，按 Esc 返回最新值。'
   });
-  const count = width < 360 ? 3 : width < 540 ? 4 : 5;
+  const count = width < 360 ? 3 : width < 540 ? 4 : width > 850 ? 8 : 5;
   for (let i = 0; i <= 4; i++) {
     const value = cap * i / 4, label = format(value, unit, value > 1 ? 2 : 3);
     root.append(svg('line', {x1: left, x2: right, y1: y(value), y2: y(value), class: 'gridline'}));
@@ -131,18 +139,18 @@ function seriesChart(entry, id, points, frame) {
     root.append(
         svg('text',
             {x: x(t),
-             y: 182,
+             y: height - 8,
              'text-anchor': i === 0 ? 'start' :
                  i === count - 1    ? 'end' :
                                       'middle'},
             label));
   }
   if (available) {
-    series.forEach(
-        (s, i) => plot(root, 'chart' + id + '-' + i, points, s, {x, y, bottom, step: frame.step}, i === 0));
+    const bounds = {x, y, bottom, step: frame.step, end: frame.start + frame.width};
+    series.forEach((s, i) => plot(root, (expanded ? 'zoom' : 'chart') + id + '-' + i, points, s, bounds, i === 0));
   } else {
     root.append(
-        svg('text', {x: (left + right) / 2, y: 80, class: 'no-data', 'text-anchor': 'middle'},
+        svg('text', {x: (left + right) / 2, y: height / 2 - 10, class: 'no-data', 'text-anchor': 'middle'},
             '所选时段暂无样本'));
   }
   const guides = svg('g', {'pointer-events': 'none'});
@@ -175,7 +183,7 @@ function seriesChart(entry, id, points, frame) {
           r: 3.6,
           class: s.color,
           fill: 'currentColor',
-          stroke: '#0b1421',
+          stroke: 'var(--surface)',
           'stroke-width': 1.4
         }));
     }
@@ -199,8 +207,8 @@ export function timeFrame(points, seconds, step, now) {
 
 // All panels on screen share the same cursor. Keep this isolated from data
 // fetching so moving a pointer never re-renders paths or issues requests.
-export function linkCharts(entries, points, frame) {
-  const charts = entries.map((entry, i) => seriesChart(entry, i, points, frame));
+export function linkCharts(entries, points, frame, expanded = false) {
+  const charts = entries.map((entry, i) => seriesChart(entry, i, points, frame, expanded));
   let index = null;
   function move(i) {
     index = i;

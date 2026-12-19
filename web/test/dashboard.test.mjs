@@ -37,3 +37,10 @@ test('each chart has named series with defined metric keys and units', () => {
     }
   }
 });
+
+test('charts on each page have distinct titles for full-screen selection', () => {
+  for (const name of Object.keys(pages)) {
+    const charts = view(name, 'edge', 'tts').charts;
+    assert.equal(new Set(charts.map(c => c.title)).size, charts.length);
+  }
+});
