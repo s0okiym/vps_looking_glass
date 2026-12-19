@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  compareHistory, comparisonCharts, latestOf, snapshotState, summary, validateHistory
+  compareHistory, comparisonCharts, latestOf, requestedMode, snapshotState, summary, validateHistory
 } from '../nodes.js';
 import {models, nodeLinks, nodeServices, pages, unitFor, view} from '../views.js';
 
@@ -95,4 +95,10 @@ test('sg exposes only local services and forwarded AI endpoints, with no SSH RTT
     assert.equal(spec.stats[0].key, 'rtt.' + id + '.count');
     assert.doesNotMatch(JSON.stringify(spec), /svc\.(tts|llm|design|sfx)|rtt\.tunnel/);
   }
+});
+
+test('bookmarks accept only one known node or comparison view', () => {
+  for (const id of ['mira', 'sg', 'compare']) assert.equal(requestedMode('?node=' + id), id);
+  for (const search of ['', '?node=', '?node=sg&node=mira', '?node=__proto__', '?node=https://example.org'])
+    assert.equal(requestedMode(search), null);
 });

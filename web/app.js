@@ -3,7 +3,7 @@ import {
   aiServices, clock, format, formatted, links, models, nodeLinks, nodeServices, pages, ranges, services, unitFor, view
 } from './views.js';
 import {
-  compareHistory, comparisonCharts, ids, latestOf, modes, nodeName, nodes, snapshotState, summary, validateHistory
+  compareHistory, comparisonCharts, ids, latestOf, modes, nodeName, nodes, requestedMode, snapshotState, summary, validateHistory
 } from './nodes.js';
 
 const $ = id => document.getElementById(id);
@@ -69,7 +69,9 @@ function remember(key, value) {
   try { localStorage.setItem('looking-glass:' + key, value); } catch {}
 }
 
-let mode = recall('node', modes), hasPeer = mode !== 'mira';
+const bookmark = requestedMode(location.search);
+let mode = bookmark || recall('node', modes), hasPeer = mode !== 'mira';
+if (bookmark) remember('node', mode);
 let page = pageFromHash(), range = recall('range', Object.keys(ranges));
 let link = 'edge', svc = 'tts', remoteModel = 'tts';
 let data = null, controller, paused = false, refreshTimer, resizeTimer;
@@ -110,7 +112,8 @@ function banner() {
 }
 
 function heading() {
-  document.title = pages[page][0] + ' · Looking Glass';
+  const context = hasPeer ? nodeName(mode) + ' · ' : '';
+  document.title = pages[page][0] + ' · ' + context + 'Looking Glass';
   $('title').textContent = pages[page][0];
   for (const a of $('nav').children) {
     if (a.hash === '#' + page)
@@ -510,6 +513,11 @@ function schedule() {
 function switchView(nextMode, nextRange) {
   if (mode === nextMode && range === nextRange) return;
   if ($('zoom').open) $('zoom').close();
+  if (mode !== nextMode) {
+    const url = new URL(location.href);
+    url.searchParams.set('node', nextMode);
+    history.replaceState(null, '', url.pathname + url.search + url.hash);
+  }
   mode = nextMode;
   range = nextRange;
   remember('node',mode);

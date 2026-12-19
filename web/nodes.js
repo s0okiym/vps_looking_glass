@@ -7,6 +7,12 @@ export const nodes = {
 export const ids = Object.keys(nodes);
 export const modes = [...ids, 'compare'];
 
+// Bookmarks can select a view, but cannot supply a URL or an upstream ID.
+export function requestedMode(search) {
+  const values = new URLSearchParams(search).getAll('node');
+  return values.length === 1 && modes.includes(values[0]) ? values[0] : null;
+}
+
 export function nodeName(id) {
   return id === 'compare' ? '双机对比' : id + ' · ' + nodes[id].place;
 }
