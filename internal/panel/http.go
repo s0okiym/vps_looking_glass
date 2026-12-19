@@ -1,0 +1,189 @@
+package panel
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/s0okiym/vps_looking_glass/internal/record"
+	"github.com/s0okiym/vps_looking_glass/internal/store"
+	assets "github.com/s0okiym/vps_looking_glass/web"
+)
+
+type window struct{ duration, step int64 }
+
+var ranges = map[string]window{
+	"15m": {900, 5}, "1h": {3600, 10}, "6h": {21600, 30},
+	"24h": {86400, 120}, "7d": {604800, 900}, "14d": {1209600, 1800},
+}
+
+type cached struct {
+	until int64
+	data  []byte
+}
+
+type panel struct {
+	*auth
+	db           *store.DB
+	data         feed
+	node, kernel string
+	mu           sync.Mutex
+	cache        map[string]cached
+}
+
+func (s *panel) history(w http.ResponseWriter, r *http.Request) {
+	key := r.URL.Query().Get("range")
+	if key == "" {
+		key = "15m"
+	}
+	v, ok := ranges[key]
+	if !ok {
+		http.Error(w, "不支持的时间范围", 400)
+		return
+	}
+	now := time.Now().Unix()
+	last, notices := s.data.snapshot(now)
+	// A single query per window, shared by all viewers. Serve the live point
+	// separately so an extended historical view never hides a probe outage.
+	s.mu.Lock()
+	page := s.cache[key]
+	if page.until <= now || len(page.data) == 0 {
+		points, err := s.db.History((now-v.duration)/v.step*v.step, now, v.step)
+		if err != nil {
+			log.Printf("read history: %v", err)
+			notices = append(notices, alert{now, "warn", "历史数据暂不可用"})
+			page.data = []byte("[]")
+		} else {
+			page.data, _ = json.Marshal(points)
+			page.until = now + min(v.step, 60)
+			if len(points) < 2 {
+				page.until = now + 1
+			}
+			s.cache[key] = page
+		}
+	}
+	s.mu.Unlock()
+	meta, err := json.Marshal(struct {
+		Node   string       `json:"node"`
+		Kernel string       `json:"kernel"`
+		CPUs   int          `json:"cpus"`
+		Now    int64        `json:"now"`
+		Step   int64        `json:"step"`
+		Alerts []alert      `json:"alerts"`
+		Latest record.Point `json:"latest"`
+	}{s.node, s.kernel, runtime.NumCPU(), now, v.step, notices, last})
+	if err != nil {
+		http.Error(w, "指标无法编码", 500)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Vary", "Accept-Encoding")
+	var writer io.Writer = w
+	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		w.Header().Set("Content-Encoding", "gzip")
+		z, _ := gzip.NewWriterLevel(w, gzip.BestSpeed)
+		defer z.Close()
+		writer = z
+	}
+	// The history is already encoded and can be large. Avoid copying and
+	// reparsing a whole JSON array on every five-second refresh.
+	writer.Write(meta[:len(meta)-1])
+	writer.Write([]byte(`,"points":`))
+	writer.Write(page.data)
+	writer.Write([]byte("}"))
+}
+
+func (s *panel) routes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /login", s.login)
+	mux.HandleFunc("POST /logout", s.logout)
+	mux.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) {
+		if s.valid(r) {
+			http.Redirect(w, r, "/", http.StatusSeeOther)
+			return
+		}
+		html, _ := assets.Files.ReadFile("login.html")
+		msg := ""
+		if r.URL.Query().Has("invalid") {
+			msg = "口令不正确，请重新输入。"
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write(bytes.Replace(html, []byte("<!--message-->"), []byte(msg), 1))
+	})
+	mux.HandleFunc("GET /api/history", func(w http.ResponseWriter, r *http.Request) {
+		if !s.valid(r) {
+			http.Error(w, "请重新登录", http.StatusUnauthorized)
+			return
+		}
+		s.history(w, r)
+	})
+	files := http.FileServer(http.FS(assets.Files))
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+		name := r.URL.Path
+		if name == "/login.html" {
+			http.Redirect(w, r, "/login", http.StatusSeeOther)
+			return
+		}
+		if name != "/brand.svg" && name != "/login.css" && !s.valid(r) {
+			http.Redirect(w, r, "/login", http.StatusSeeOther)
+			return
+		}
+		if name != "/" && strings.Contains(name[1:], "/") {
+			http.NotFound(w, r)
+			return
+		}
+		files.ServeHTTP(w, r)
+	})
+	return localOnly(mux)
+}
+
+func Run(parent context.Context) error {
+	credential := filepath.Join(os.Getenv("CREDENTIALS_DIRECTORY"), "vlg-password")
+	pw, err := os.ReadFile(credential)
+	if err != nil {
+		return err
+	}
+	pw = bytes.TrimSpace(pw)
+	if len(pw) < 24 {
+		return fmt.Errorf("panel credential too short")
+	}
+	db, err := store.Open("/var/lib/vlg/history.db")
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	node, _ := os.Hostname()
+	kernel, _ := os.ReadFile("/proc/sys/kernel/osrelease")
+	p := panel{auth: newAuth(pw), db: db, node: node, kernel: strings.TrimSpace(string(kernel)), cache: make(map[string]cached)}
+	c, err := listen()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	srv := http.Server{Addr: "127.0.0.1:19090", Handler: p.routes(), ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 8 * time.Second, WriteTimeout: 12 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8192}
+	result := make(chan error, 2)
+	go func() { result <- p.data.receive(ctx, c, db) }()
+	go func() { result <- srv.ListenAndServe() }()
+	select {
+	case <-ctx.Done():
+	case err = <-result:
+	}
+	cancel()
+	c.Close()
+	stop, done := context.WithTimeout(context.Background(), 4*time.Second)
+	defer done()
+	srv.Shutdown(stop)
+	return err
+}

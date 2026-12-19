@@ -1,0 +1,49 @@
+[Unit]
+Description=Looking Glass | kernel and system metrics
+Wants=vlg-web.service
+After=vlg-web.service
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=exec
+User=vlg-agent
+Group=vlg-feed
+ExecStart=/usr/local/bin/vlg agent
+Environment=GOMAXPROCS=2 GOMEMLIMIT=32MiB
+EnvironmentFile=-/etc/vlg/agent.env
+RuntimeDirectory=vlg-agent
+RuntimeDirectoryMode=0700
+CapabilityBoundingSet=CAP_BPF CAP_PERFMON
+AmbientCapabilities=CAP_BPF CAP_PERFMON
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectKernelLogs=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+UMask=0077
+# Request block I/O statistics in system.slice. No I/O quotas or weights.
+IOAccounting=yes
+CPUWeight=10
+CPUQuota=15%
+MemoryHigh=48M
+MemoryMax=80M
+TasksMax=32
+LimitMEMLOCK=16M
+Nice=10
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=6
+
+[Install]
+WantedBy=multi-user.target

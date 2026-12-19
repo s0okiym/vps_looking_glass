@@ -1,0 +1,46 @@
+[Unit]
+Description=Looking Glass | loopback dashboard
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=exec
+User=vlg-web
+Group=vlg-feed
+ExecStart=/usr/local/bin/vlg web
+Environment=GOMAXPROCS=2 GOMEMLIMIT=72MiB
+LoadCredential=vlg-password:/etc/vlg/password
+StateDirectory=vlg
+StateDirectoryMode=0700
+RuntimeDirectory=vlg
+RuntimeDirectoryMode=0750
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectKernelLogs=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+UMask=0077
+CPUWeight=10
+CPUQuota=35%
+MemoryHigh=96M
+MemoryMax=144M
+TasksMax=32
+Nice=10
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=8
+
+[Install]
+WantedBy=multi-user.target
