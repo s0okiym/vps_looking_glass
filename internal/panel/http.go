@@ -40,6 +40,7 @@ type panel struct {
 	node, kernel string
 	publicHost   string
 	link         *linkAccess
+	peer         *peer
 	mu           sync.Mutex
 	cache        map[string]cached
 }
@@ -49,30 +50,36 @@ type panel struct {
 func publicUnit(unit string) string {
 	switch unit {
 	case "", "multiple", "mira-tts.service", "mira-voicedesign.service", "mira-sfx.service",
-		"llama-qwen9b.service", "voice-design-studio.service", "nginx.service", "xray.service", "mira-sg-tunnel.service":
+		"llama-qwen9b.service", "voice-design-studio.service", "nginx.service", "xray.service", "mira-sg-tunnel.service",
+		"ssh.service", "docker.service":
 		return unit
 	default:
 		return "other"
 	}
 }
 
-func (s *panel) history(w http.ResponseWriter, r *http.Request, readOnly bool) {
-	key := r.URL.Query().Get("range")
-	if key == "" {
-		key = "15m"
-	}
-	v, ok := ranges[key]
-	if !ok {
-		http.Error(w, "不支持的时间范围", 400)
-		return
-	}
-	now := time.Now().Unix()
+// A fresh snapshot accompanies each history window. Only trusted, local
+// configuration selects a remote endpoint. Both routes authenticate first.
+type summary struct {
+	ID       string       `json:"id"`
+	Nodes    []string     `json:"nodes,omitempty"`
+	Offline  bool         `json:"offline"`
+	Node     string       `json:"node"`
+	Kernel   string       `json:"kernel"`
+	CPUs     int          `json:"cpus"`
+	Now      int64        `json:"now"`
+	Step     int64        `json:"step"`
+	Alerts   []alert      `json:"alerts"`
+	Latest   record.Point `json:"latest"`
+	ReadOnly bool         `json:"readonly"`
+}
+
+func (s *panel) summary(now, step int64, readOnly bool) summary {
 	last, notices := s.data.snapshot(now)
 	// Keep public and private encoded windows separate. snapshot returns
 	// copies of the latest point and notices, leaving the private feed intact.
 	node, kernel := s.node, s.kernel
 	if readOnly {
-		key = "public:" + key
 		node, kernel = "Linux", ""
 		last.Unit = publicUnit(last.Unit)
 	}
@@ -85,13 +92,43 @@ func (s *panel) history(w http.ResponseWriter, r *http.Request, readOnly bool) {
 			notices[i].Message += " " + unit
 		}
 	}
+	return summary{
+		ID: "mira", Nodes: []string{"mira"}, Node: node, Kernel: kernel,
+		CPUs: runtime.NumCPU(), Now: now, Step: step, Alerts: notices, Latest: last, ReadOnly: readOnly,
+	}
+}
+
+func (s *panel) history(w http.ResponseWriter, r *http.Request, readOnly bool) {
+	q := r.URL.Query()
+	id, key := q.Get("node"), q.Get("range")
+	if key == "" {
+		key = "15m"
+	}
+	v, ok := ranges[key]
+	if !ok || len(q["range"]) > 1 || len(q["node"]) > 1 || (id != "" && id != "mira" && (id != "sg" || s.peer == nil)) {
+		http.Error(w, "不支持的节点或时间范围", http.StatusBadRequest)
+		return
+	}
+	if id == "sg" {
+		s.peer.serve(w, r, key, v)
+		return
+	}
+	now := time.Now().Unix()
+	info := s.summary(now, v.step, readOnly)
+	if s.peer != nil {
+		info.Nodes = []string{"mira", "sg"}
+	}
+	// Never serve private diagnostic units from the authenticated link cache.
+	if readOnly {
+		key = "public:" + key
+	}
 	s.mu.Lock()
 	page := s.cache[key]
 	if page.until <= now || len(page.data) == 0 {
 		points, err := s.db.History((now-v.duration)/v.step*v.step, now, v.step)
 		if err != nil {
 			log.Printf("read history: %v", err)
-			notices = append(notices, alert{T: now, Level: "warn", Message: "历史数据暂不可用"})
+			info.Alerts = append(info.Alerts, alert{T: now, Level: "warn", Message: "历史数据暂不可用"})
 			page.data = []byte("[]")
 		} else {
 			if readOnly {
@@ -108,16 +145,11 @@ func (s *panel) history(w http.ResponseWriter, r *http.Request, readOnly bool) {
 		}
 	}
 	s.mu.Unlock()
-	meta, err := json.Marshal(struct {
-		Node     string       `json:"node"`
-		Kernel   string       `json:"kernel"`
-		CPUs     int          `json:"cpus"`
-		Now      int64        `json:"now"`
-		Step     int64        `json:"step"`
-		Alerts   []alert      `json:"alerts"`
-		Latest   record.Point `json:"latest"`
-		ReadOnly bool         `json:"readonly"`
-	}{node, kernel, runtime.NumCPU(), now, v.step, notices, last, readOnly})
+	writeHistory(w, r, info, func(writer io.Writer) { writer.Write(page.data) })
+}
+
+func writeHistory(w http.ResponseWriter, r *http.Request, info summary, points func(io.Writer)) {
+	meta, err := json.Marshal(info)
 	if err != nil {
 		http.Error(w, "指标无法编码", 500)
 		return
@@ -135,7 +167,7 @@ func (s *panel) history(w http.ResponseWriter, r *http.Request, readOnly bool) {
 	// reparsing a whole JSON array on every five-second refresh.
 	writer.Write(meta[:len(meta)-1])
 	writer.Write([]byte(`,"points":`))
-	writer.Write(page.data)
+	points(writer)
 	writer.Write([]byte("}"))
 }
 
@@ -236,15 +268,29 @@ func Run(parent context.Context) error {
 		}
 		defer p.link.db.Close()
 	}
+	if os.Getenv("VLG_ENABLE_SG") == "1" {
+		token, err := peerCredential()
+		if err != nil {
+			return err
+		}
+		p.peer = newPeer(token)
+		defer p.peer.client.CloseIdleConnections()
+	}
+	return p.runServer(parent, "127.0.0.1:19090", p.routes())
+}
+
+// Both roles receive measurements locally. The node serves only the private
+// query endpoint and has no access to the browser or dashboard credentials.
+func (p *panel) runServer(parent context.Context, address string, handler http.Handler) error {
 	c, err := listen()
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	srv := http.Server{Addr: "127.0.0.1:19090", Handler: p.routes(), ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 8 * time.Second, WriteTimeout: 12 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8192}
+	srv := http.Server{Addr: address, Handler: handler, ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 8 * time.Second, WriteTimeout: 12 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8192}
 	result := make(chan error, 2)
-	go func() { result <- p.data.receive(ctx, c, db) }()
+	go func() { result <- p.data.receive(ctx, c, p.db) }()
 	go func() { result <- srv.ListenAndServe() }()
 	select {
 	case <-ctx.Done():

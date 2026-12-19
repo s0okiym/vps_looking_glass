@@ -53,17 +53,32 @@ func newSnapshot(tunnelID uint64) *snapshot {
 	return s
 }
 
+// TracksTunnel reports whether the node runs a dedicated SSH tunnel client.
+// The unit may temporarily disappear during a restart.
+func (c *Collector) TracksTunnel() bool { return c.services["tunnel"] != "" }
+
+func (c *Collector) tunnelID() uint64 {
+	if !c.TracksTunnel() {
+		return 0
+	}
+	return groupID(serviceDir(c.services["tunnel"]))
+}
+
 // TunnelPort is the local ephemeral port of the external SSH connection. A
 // missing or ambiguous cgroup match must never classify an unrelated socket.
-func TunnelPort() int {
-	s, err := sockets()
+func (c *Collector) TunnelPort() int {
+	id := c.tunnelID()
+	if id == 0 {
+		return 0
+	}
+	s, err := sockets(id)
 	if err != nil || s.tunnelPort <= 0 {
 		return 0
 	}
 	return s.tunnelPort
 }
 
-func sockets() (*snapshot, error) {
+func sockets(tunnelID uint64) (*snapshot, error) {
 	fd, err := syscall.Socket(syscall.AF_NETLINK, syscall.SOCK_RAW|syscall.SOCK_CLOEXEC, syscall.NETLINK_INET_DIAG)
 	if err != nil {
 		return nil, err
@@ -73,7 +88,7 @@ func sockets() (*snapshot, error) {
 	if err = syscall.SetsockoptTimeval(fd, syscall.SOL_SOCKET, syscall.SO_RCVTIMEO, &tv); err != nil {
 		return nil, err
 	}
-	s := newSnapshot(groupID(serviceDir(services["tunnel"])))
+	s := newSnapshot(tunnelID)
 	deadline := time.Now().Add(400 * time.Millisecond)
 	buf := make([]byte, 64<<10)
 	for _, family := range []byte{syscall.AF_INET, syscall.AF_INET6} {

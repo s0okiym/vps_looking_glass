@@ -10,14 +10,18 @@ import (
 	"time"
 )
 
-// Collector holds just the last counters. Use one collector per serial sampler.
+// Collector holds the node's service profile and last counters.
+// Use one collector per serial sampler.
 type Collector struct {
 	at       time.Time
 	counters map[string]uint64
+	services map[string]string
 }
 
-// New creates a collector with no preexisting interval.
-func New() *Collector { return &Collector{} }
+// New selects the node profile once for both service and socket sampling.
+func New() *Collector {
+	return &Collector{services: serviceUnits(os.Getenv("VLG_PROFILE"))}
+}
 
 // Sample returns fresh values only. An unavailable source is not equivalent to
 // a measured zero. Rates need two consecutive samples of the same source.
@@ -33,10 +37,10 @@ func (c *Collector) Sample() map[string]float64 {
 	}
 	s.network(readText("/proc/net/dev"), uplinks())
 	s.tcp(readText("/proc/net/snmp"))
-	for id, unit := range services {
+	for id, unit := range c.services {
 		s.service(id, serviceDir(unit))
 	}
-	if data, err := sockets(); err == nil {
+	if data, err := sockets(c.tunnelID()); err == nil {
 		data.export(s.out)
 	}
 	return s.out

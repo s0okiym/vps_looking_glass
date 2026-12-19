@@ -2,9 +2,11 @@ package agent
 
 import (
 	"encoding/json"
-	"github.com/s0okiym/vps_looking_glass/internal/record"
 	"testing"
 	"time"
+
+	"github.com/s0okiym/vps_looking_glass/internal/metrics"
+	"github.com/s0okiym/vps_looking_glass/internal/record"
 )
 
 func TestLocalRequest(t *testing.T) {
@@ -19,7 +21,7 @@ func TestLocalRequest(t *testing.T) {
 }
 
 func TestBatch(t *testing.T) {
-	b := batch{p: record.New(0)}
+	b := batch{p: record.New(0), trackTunnel: true}
 	for _, n := range []string{"2", "6"} {
 		b.add(event{mode: "net", data: map[string]json.RawMessage{"edge.retrans": []byte(n)}})
 	}
@@ -33,5 +35,36 @@ func TestBatch(t *testing.T) {
 	next := b.finish(time.Now(), 5, nil, false)
 	if _, ok := next.M["net.edge.retrans"]; ok || next.M["probe.net"] != 0 || next.Unit != "" || len(next.H) != 0 {
 		t.Fatal(next)
+	}
+}
+
+func TestTunnelLaneByProfile(t *testing.T) {
+	for _, profile := range []string{"mira", "sg"} {
+		t.Run(profile, func(t *testing.T) {
+			t.Setenv("VLG_PROFILE", profile)
+			b := batch{p: record.New(0), trackTunnel: metrics.New().TracksTunnel()}
+			mira := profile == "mira"
+			for _, active := range []bool{false, true} {
+				b.add(event{mode: "net", data: map[string]json.RawMessage{
+					"tunnel.established": []byte("0"),
+					"tts.established":    []byte("3"),
+					"other.established":  []byte("2"),
+				}})
+				p := b.finish(time.Now(), 1, nil, active && mira)
+				if p.M["probe.net"] != 1 || p.M["net.tts.established"] != 3 || p.M["net.other.established"] != 2 {
+					t.Fatal(p.M)
+				}
+				flag, hasFlag := p.M["probe.tunnel"]
+				_, hasLane := p.M["net.tunnel.established"]
+				if hasFlag != mira || hasLane != mira || (flag == 1) != (active && mira) {
+					t.Fatal(p.M)
+				}
+			}
+			// A system-only sample has no probe frames.
+			p := b.finish(time.Now(), 1, nil, false)
+			if flag, ok := p.M["probe.tunnel"]; ok != mira || flag != 0 {
+				t.Fatal(p.M)
+			}
+		})
 	}
 }

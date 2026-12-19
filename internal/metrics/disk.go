@@ -35,7 +35,11 @@ func rootDevice() string {
 	dev := uint64(stat.Dev)
 	major := (dev>>8)&0xfff | (dev>>32)&0xfffff000
 	minor := dev&0xff | (dev>>12)&0xffffff00
-	path, err := filepath.EvalSymlinks(fmt.Sprintf("/sys/dev/block/%d:%d", major, minor))
+	return diskDevice(fmt.Sprintf("/sys/dev/block/%d:%d", major, minor))
+}
+
+func diskDevice(link string) string {
+	path, err := filepath.EvalSymlinks(link)
 	if err != nil {
 		return ""
 	}

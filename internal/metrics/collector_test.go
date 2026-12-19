@@ -1,12 +1,38 @@
 package metrics
 
 import (
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 )
+
+func TestServiceProfiles(t *testing.T) {
+	mira := map[string]string{
+		"nginx": "nginx", "xray": "xray", "studio": "voice-design-studio", "ssh": "ssh",
+		"tunnel": "mira-sg-tunnel", "tts": "mira-tts", "design": "mira-voicedesign",
+		"sfx": "mira-sfx", "llm": "llama-qwen9b",
+	}
+	sg := map[string]string{
+		"nginx": "nginx", "xray": "xray", "studio": "voice-design-studio", "ssh": "ssh",
+		"docker": "docker",
+	}
+	for _, profile := range []string{"", "mira"} {
+		t.Setenv("VLG_PROFILE", profile)
+		c := New()
+		if !maps.Equal(c.services, mira) || !c.TracksTunnel() {
+			t.Errorf("profile %q has services %v", profile, c.services)
+		}
+	}
+	t.Setenv("VLG_PROFILE", "sg")
+	c := New()
+	t.Setenv("VLG_PROFILE", "mira") // profile stays fixed for this collector
+	if !maps.Equal(c.services, sg) || c.TracksTunnel() || c.tunnelID() != 0 || c.TunnelPort() != 0 {
+		t.Errorf("sg has services %v", c.services)
+	}
+}
 
 func expect(t *testing.T, values map[string]float64, want map[string]float64) {
 	t.Helper()
@@ -95,6 +121,24 @@ func TestDiskRatesAndNoSpuriousLatency(t *testing.T) {
 	expect(t, s.out, map[string]float64{"disk.read_bps": 0, "disk.write_iops": 0})
 }
 
+func TestRootPartitionUsesContainingDisk(t *testing.T) {
+	dir := t.TempDir()
+	partition := filepath.Join(dir, "block", "vda", "vda3")
+	if err := os.MkdirAll(partition, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(partition, "partition"), []byte("3\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "254:3")
+	if err := os.Symlink(partition, link); err != nil {
+		t.Fatal(err)
+	}
+	if got := diskDevice(link); got != "vda" {
+		t.Errorf("root disk = %q, want vda", got)
+	}
+}
+
 func TestNetworkRates(t *testing.T) {
 	c := New()
 	nics := map[string]bool{"eth0": true}
@@ -147,6 +191,36 @@ func TestService(t *testing.T) {
 	notSet(t, s.out, "svc.tts.io_some", "svc.tts.memory_some")
 }
 
+func TestServiceRestart(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "ssh.service")
+	c := New()
+	read := func(i int64, usage string) map[string]float64 {
+		t.Helper()
+		if usage != "" {
+			if err := os.MkdirAll(path, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(path, "cpu.stat"), []byte("usage_usec "+usage), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s := c.begin(time.Unix(i, 0))
+		s.service("ssh", path)
+		return s.out
+	}
+	notSet(t, read(0, ""), "svc.ssh.cpu")
+	notSet(t, read(1, "10"), "svc.ssh.cpu")
+	expect(t, read(2, "500010"), map[string]float64{"svc.ssh.cpu": 50})
+	// Keep the old inode allocated. A faster replacement can already have
+	// higher counters than the old service by the next observation.
+	if err := os.Rename(path, path+".old"); err != nil {
+		t.Fatal(err)
+	}
+	notSet(t, read(3, "900000"), "svc.ssh.cpu")
+	expect(t, read(4, "1200000"), map[string]float64{"svc.ssh.cpu": 30})
+}
+
 func TestLive(t *testing.T) {
 	if os.Getenv("VLG_LIVE") != "1" {
 		t.Skip("requires a live Linux host")
@@ -156,7 +230,7 @@ func TestLive(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 	start := time.Now()
 	m := c.Sample()
-	t.Logf("%d keys in %v, root disk %q, has tunnel %t", len(m), time.Since(start), rootDevice(), TunnelPort() > 0)
+	t.Logf("%d keys in %v, root disk %q, has tunnel %t", len(m), time.Since(start), rootDevice(), c.TunnelPort() > 0)
 	for _, k := range []string{"cpu.busy", "load.1", "mem.used_pct", "net.rx_bps", "tcp.established", "rtt.edge.count", "rtt.edge.p50_ms", "rtt.tunnel.count", "rtt.tunnel.p50_ms", "svc.tts.cpu", "svc.tts.read_bps", "disk.util", "disk.used_pct"} {
 		v, ok := m[k]
 		t.Logf("%s = %v (%v)", k, v, ok)

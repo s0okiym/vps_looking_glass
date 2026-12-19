@@ -152,8 +152,9 @@ func send(p record.Point) error {
 }
 
 type batch struct {
-	p      record.Point
-	frames int
+	p           record.Point
+	frames      int
+	trackTunnel bool
 }
 
 func (b *batch) add(e event) {
@@ -164,6 +165,11 @@ func (b *batch) add(e event) {
 		b.p.M["probe."+e.mode] = 1
 	}
 	for k, raw := range e.data {
+		// The fixed probe schema includes an all-zero tunnel lane even on
+		// nodes without a dedicated tunnel client. It is not a measurement.
+		if !b.trackTunnel && e.mode == "net" && strings.HasPrefix(k, "tunnel.") {
+			continue
+		}
 		name := e.mode + "." + k
 		if len(raw) > 0 && raw[0] == '[' {
 			var bins []uint64
@@ -184,12 +190,14 @@ func (b *batch) finish(now time.Time, elapsed float64, base map[string]float64, 
 	p.T = now.Unix()
 	p.M["interval"] = elapsed
 	p.M["probe.net"] = 0
-	p.M["probe.tunnel"] = 0
-	if b.frames > 0 {
-		p.M["probe.net"] = 1
-		if tunnel {
+	if b.trackTunnel {
+		p.M["probe.tunnel"] = 0
+		if tunnel && b.frames > 0 {
 			p.M["probe.tunnel"] = 1
 		}
+	}
+	if b.frames > 0 {
+		p.M["probe.net"] = 1
 		for k := range p.M {
 			if strings.HasPrefix(k, "net.") {
 				p.M[k] /= float64(b.frames)
@@ -205,7 +213,7 @@ func (b *batch) finish(now time.Time, elapsed float64, base map[string]float64, 
 		}
 	}
 	p.Summarize()
-	*b = batch{p: record.New(0)}
+	b.p, b.frames = record.New(0), 0
 	return p
 }
 
@@ -239,8 +247,9 @@ func Run(ctx context.Context, systemOnly bool) error {
 	var retry time.Time
 	var port int
 	var changed bool
+	col := metrics.New()
 	startNet := func() {
-		port = metrics.TunnelPort()
+		port = col.TunnelPort()
 		args := []string{"net"}
 		if port > 0 {
 			args = append(args, "--tunnel-port", strconv.Itoa(port))
@@ -252,14 +261,13 @@ func Run(ctx context.Context, systemOnly bool) error {
 	if !systemOnly {
 		startNet()
 	}
-	col := metrics.New()
 	col.Sample() // prime counter deltas
 	last := time.Now()
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	checkPort := time.NewTicker(30 * time.Second)
 	defer checkPort.Stop()
-	window := batch{p: record.New(0)}
+	window := batch{p: record.New(0), trackTunnel: col.TracksTunnel()}
 	cold := true
 	failed := false
 	for {
@@ -307,7 +315,7 @@ func Run(ctx context.Context, systemOnly bool) error {
 				log.Printf("%s probe stopped, status: %v", e.mode, e.err)
 			}
 		case <-checkPort.C:
-			if cancelNet != nil && !changed && metrics.TunnelPort() != port {
+			if cancelNet != nil && !changed && col.TracksTunnel() && col.TunnelPort() != port {
 				changed = true
 				cancelNet()
 			}

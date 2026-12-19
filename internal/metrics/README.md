@@ -23,20 +23,28 @@
 
 ## 分组与部署
 
-| 标识 | system.slice 下的服务 | TCP 归类依据 |
-|---|---|---|
-| edge | — | 本地 443 |
-| stream | — | 本地 8443 |
-| web | — | 本地 8444 |
-| nginx | nginx | — |
-| xray | xray | — |
-| studio | voice-design-studio | 本地 18086 |
-| tts | mira-tts | 本地 28100 |
-| design | mira-voicedesign | 本地 28101 |
-| sfx | mira-sfx | 本地 28102 |
-| llm | llama-qwen9b | 本地 28103 |
-| tunnel | mira-sg-tunnel | 非回环连接的 socket cgroup ID |
-| other | — | 未匹配连接 |
+采集进程启动时读取 `VLG_PROFILE`，默认采用 mira 的服务清单。SG 端设为 `sg`。两端都根据系统信息识别在线 CPU、网卡和根文件系统所在的磁盘。例如根分区为 `vda3` 时，I/O 取整盘 `vda` 统计，容量取根文件系统。
+
+| 标识 | mira 服务 | sg 服务 | TCP 归类依据 |
+|---|---|---|---|
+| edge | — | — | 本地 443 |
+| stream | — | — | 本地 8443 |
+| web | — | — | 本地 8444 |
+| nginx | nginx | nginx | — |
+| xray | xray | xray | — |
+| ssh | ssh | ssh | — |
+| docker | — | docker | — |
+| studio | voice-design-studio | voice-design-studio | 本地 18086 |
+| tts | mira-tts | — | 本地 28100 |
+| design | mira-voicedesign | — | 本地 28101 |
+| sfx | mira-sfx | — | 本地 28102 |
+| llm | llama-qwen9b | — | 本地 28103 |
+| tunnel | mira-sg-tunnel | — | 非回环连接的 socket cgroup ID |
+| other | — | — | 未匹配连接 |
+
+服务名对应 `system.slice/<服务名>.service`。采集器每次采样重新检查 cgroup，缺失时省略其指标。重建后按新 cgroup 重新计算增量。Docker 的统计仅覆盖该服务的 cgroup，其他 scope 下的容器不在其中。
+
+SG 的 28100–28103 是 SSH 反向转发端口，RTT 只反映本机连接段，无法据此估算跨机时延或模型响应耗时。SG 的 `ssh.service` 同时承载普通登录，因此采集器只在 mira 上通过专用服务定位隧道。SG 不输出 `probe.tunnel`、`net.tunnel.*`、`rtt.tunnel.*` 和 `svc.tunnel.*`。
 
 通过 IPv4 和 IPv6 的 SOCK_DIAG 查询内核 TCP_INFO。仅使用端口、cgroup ID、RTT 和临时回环判断。回环连接保留服务端，未知回环端口保留较小端口方向。每次快照最多处理 65,536 个套接字。遇到截断、超时或超限时丢弃整个快照。短连接可能错过，同一长连接可出现在多次快照。分位数只描述本次采样，不能通过简单平均获得整段时间内所有连接的真实分位数。
 

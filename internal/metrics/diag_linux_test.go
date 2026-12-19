@@ -87,6 +87,35 @@ func TestLoopbackConnectionsCountOnce(t *testing.T) {
 	}
 }
 
+func TestSGForwardedListenersAndSSH(t *testing.T) {
+	t.Setenv("VLG_PROFILE", "sg")
+	s := newSnapshot(New().tunnelID())
+	const sshd = 420
+	if err := s.observe(diagMsg(22, 40001, 45000, sshd)); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]float64{"rtt.other.count": 1}
+	for i, group := range []string{"tts", "design", "sfx", "llm"} {
+		port := uint16(28100 + i)
+		for _, pair := range [][2]uint16{{port, 46500}, {46500, port}} {
+			b := diagMsg(pair[0], pair[1], 120, sshd)
+			b[8], b[24] = 127, 127
+			if err := s.observe(b); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want["rtt."+group+".count"] = 1
+		want["rtt."+group+".p50_ms"] = .12
+	}
+	out := map[string]float64{}
+	s.export(out)
+	expect(t, out, want)
+	notSet(t, out, "rtt.tunnel.count", "rtt.tunnel.samples", "rtt.tunnel.p50_ms")
+	if s.tunnelPort != 0 {
+		t.Errorf("misclassified sshd port %d as dedicated tunnel", s.tunnelPort)
+	}
+}
+
 func TestTruncatedDiag(t *testing.T) {
 	b := diagMsg(443, 1234, 100, 1)
 	s := newSnapshot(0)

@@ -1,4 +1,4 @@
-// Command vlg runs the two separate services or requests a bounded local probe.
+// Command vlg runs the separate services or requests a bounded local probe.
 package main
 
 import (
@@ -28,6 +28,8 @@ func run(ctx context.Context, args []string) error {
 		switch args[0] {
 		case "agent":
 			return agent.Run(ctx, os.Getenv("VLG_SYSTEM_ONLY") == "1")
+		case "node":
+			return panel.RunNode(ctx)
 		case "web":
 			return panel.Run(ctx)
 		case "password":
@@ -66,5 +68,5 @@ func run(ctx context.Context, args []string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("usage: vlg web | agent | password | diagnose block | diagnose sched UNIT.service")
+	return fmt.Errorf("usage: vlg web | node | agent | password | diagnose block | diagnose sched UNIT.service")
 }

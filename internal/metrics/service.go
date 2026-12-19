@@ -7,15 +7,25 @@ import (
 	"syscall"
 )
 
-var services = map[string]string{
-	"nginx":  "nginx",
-	"xray":   "xray",
-	"tunnel": "mira-sg-tunnel",
-	"studio": "voice-design-studio",
-	"tts":    "mira-tts",
-	"design": "mira-voicedesign",
-	"sfx":    "mira-sfx",
-	"llm":    "llama-qwen9b",
+func serviceUnits(profile string) map[string]string {
+	units := map[string]string{
+		"nginx":  "nginx",
+		"xray":   "xray",
+		"studio": "voice-design-studio",
+		"ssh":    "ssh",
+	}
+	if profile == "sg" {
+		// Ports 28100–28103 are reverse forwards here. The local sshd
+		// cgroup also handles unrelated sessions and cannot identify them.
+		units["docker"] = "docker"
+		return units
+	}
+	units["tunnel"] = "mira-sg-tunnel"
+	units["tts"] = "mira-tts"
+	units["design"] = "mira-voicedesign"
+	units["sfx"] = "mira-sfx"
+	units["llm"] = "llama-qwen9b"
+	return units
 }
 
 func serviceDir(unit string) string {
