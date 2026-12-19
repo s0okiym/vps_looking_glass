@@ -1,0 +1,113 @@
+# Looking Glass
+
+Linux 单机内核观测工具，面向同时运行网站、SSH 隧道和本地推理服务的小型服务器。后端用 Go 和 SQLite，内核探针用 C 与 libbpf CO-RE，中文界面使用内嵌的 HTML、CSS 与原生 JavaScript。
+
+- **系统总览**联动展示资源压力、TCP 往返时延、服务用量和探针状态。
+- **网络分析**按公网、回环服务和隧道分组，分开看 TCP 重传事件、SYN-ACK 重传、连接状态和主机 TCP 段计数。
+- **CPU 调度**对照虚拟机 steal、服务权重、限流、CPU 压力与短时唤醒等待直方图。
+- **磁盘与内存**查看系统盘吞吐、请求等待、换页和深度诊断期间的块请求延迟分布。
+- **AI 服务**切换语音、音效和语言模型服务，查看各个进程组的资源压力。单次模型推理时间需要另行提供应用计时。
+
+## 部署
+
+目标环境为使用 systemd、cgroup v2、内核 BTF 的 Linux。实测 Debian 13、Linux 6.12、x86-64。先确认存在 `/sys/kernel/btf/vmlinux`。安装目标机需要允许使用 BPF 与 perf 相关能力。维护时建议在同版本环境构建。
+
+构建需要 Go 1.23 或更新版本、C 编译器、带 BPF 后端的 Clang、bpftool、pkg-config 和相应开发库。测试另外使用 Python 3 和支持 ES 模块的 Node.js 22.7+。Debian 示例命令如下。
+
+```bash
+sudo apt-get install --no-install-recommends build-essential pkg-config clang bpftool \
+  libbpf-dev libelf-dev zlib1g-dev libsqlite3-dev golang-go openssl iproute2
+go mod download
+make build
+sudo ./deploy/install.sh
+systemctl status vlg-agent vlg-web
+```
+
+安装脚本在本地创建两个系统账号，安装二进制、服务单元和随机口令，并启用开机启动。更新时重新构建、再运行安装脚本，保留原口令和数据库。仅重启这两个服务。安装前请检查服务名称和端口映射是否适合当前主机。
+
+### 登录
+
+Web 端仅监听服务器的 `127.0.0.1:19090`。在工作电脑上将 `my-server` 换为自己的 SSH 别名。
+
+```bash
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:19090:127.0.0.1:19090 my-server
+```
+
+保持该终端连接，在另一个终端通过 `ssh -t my-server 'sudo /usr/local/bin/vlg password'` 获取口令，打开 [本地面板](http://127.0.0.1:19090/)。若本地端口已占用，可以改变转发参数中的第一个端口。口令不放进 URL。面板只接受本机 Host 和同源表单，使用 HttpOnly、SameSite=Strict 会话，12 小时到期。重启 Web 服务会清空会话。
+
+### 诊断
+
+下列命令在服务器上运行，命令在收到第一条数据后返回。面板按选择的时间范围显示诊断样本。调度与块设备诊断互斥，60 秒后自动结束。指定的 system.slice 服务必须正在运行。
+
+```bash
+sudo vlg diagnose sched mira-tts.service
+# 等上一次诊断结束，再启动块设备分析
+sudo vlg diagnose block
+```
+
+如需在任务执行前取样，先启动诊断，收到 OK 后再运行任务。调度图中“抢占”也包含仍可运行的线程主动让出 CPU 的情况。观察目标是服务及其子组。在终端直接运行的命令行推理进程不会被常驻服务的过滤器捕获。
+
+### 停用、回滚与口令轮换
+
+仅保留基础采集时，在 `/etc/vlg/agent.env` 中设置 `VLG_SYSTEM_ONLY=1`，重启 `vlg-agent`。重新启用时移除该项后再次重启。仅停止采集器即可卸载其持有的探针。程序不固定 BPF 对象到文件系统。
+
+```bash
+sudo systemctl disable --now vlg-agent.service vlg-web.service
+sudo bpftool prog show | grep vlg_   # 正常情况下没有本项目残留
+```
+
+恢复时用 `sudo systemctl enable --now vlg-web vlg-agent`。回退代码时在单独的检出目录构建选定版本，执行该版本安装脚本。保留数据库前请确认格式兼容，备份运行中的数据库可用 SQLite 的在线备份功能。不要单独复制打开的主库文件。
+
+轮换口令会注销所有已有会话。只在主机上执行，避免记录口令。
+
+```bash
+sudo sh -ec 'umask 077; openssl rand -hex 18 > /etc/vlg/password.next && mv /etc/vlg/password.next /etc/vlg/password'
+sudo systemctl restart vlg-web
+```
+
+## 架构与维护
+
+```text
+vlg-probe (C / libbpf)  ── 每秒 JSON ─┐
+procfs、cgroup v2、SOCK_DIAG ─────────┴── vlg-agent
+                                              │ 单向 Unix 数据报
+                                              ▼
+                                   vlg-web ── SQLite (WAL)
+                                      │
+                               本机 127.0.0.1:19090
+```
+
+| 目录 | 职责 |
+|---|---|
+| [bpf](bpf/README.md) | TCP、调度、块设备探针，编译及数据协议 |
+| [internal/metrics](internal/metrics/README.md) | 内核基础指标、TCP 套接字诊断、systemd 服务分组 |
+| [internal/agent](internal/agent) | 管理探针生命周期、重试、命令校验、按窗口输出 |
+| [internal/record](internal/record) | 数据模型、时间加权、直方图与分位数 |
+| [internal/store](internal/store) | SQLite 事务、保留和降采样 |
+| [internal/panel](internal/panel) | 本地鉴权、采样健康、告警、历史 API |
+| [web](web) | 中文面板、联动 SVG 趋势图、登录、移动端布局 |
+| [deploy](deploy) | systemd 权限和资源约束、安装脚本 |
+
+更换服务时同步检查 `internal/metrics/service.go` 和 `web/views.js`。调整网络分组时同步修改 `bpf/protocol.h`、`internal/metrics/diag_linux.go` 与 `web/views.js`。隧道临时端口每 30 秒校验一次，变化时重建网络探针。新增直方图区间需一起更新 C、Go 与前端的桶上界和相关测试。
+
+### 数据口径与资源
+
+- 常驻采集每 5 秒上报，深度诊断期间每秒上报。原始数据保留 24 小时，1 分钟与 15 分钟汇总保留 14 天。查询范围有 15m、1h、6h、24h、7d 和 14d。无样本时保留缺口。
+- 库位于 `/var/lib/vlg/history.db`，默认 4 KiB 页，主库上限 384 MiB，给 WAL 和维护留出余量。写入失败时继续展示实时数据并在面板提示。告警记录最近 64 次状态变化，驻留在 Web 服务内存。
+- 用户态网络采集从活跃连接读取平滑 RTT。时间汇总为快照分位数的时间加权平均。深度诊断先合并直方图再计算分位数。TCP 重传事件与线路丢包率不可互换。判断某一运营商的情况需要相应的客户端观测。
+- CPU、I/O、可用内存以及 RTT 与重传共同升高的告警要求持续 30 秒。公网 RTT 初始门槛 350 ms，积累足够的 24 小时完整样本后引入历史基线。无业务请求时 RTT 为空。
+- 采集服务使用 CAP_BPF 与 CAP_PERFMON。启用该单元的 [IOAccounting](https://man7.org/linux/man-pages/man5/systemd.resource-control.5.html) 会让同级 cgroup 可以提供 I/O 计数，没有为业务服务设置 I/O 权重或限额。Web 服务无 BPF 能力，不能下发诊断命令。服务不采集包体、请求参数、语音文本或提示词，地址与内核指针不写入数据库。
+
+### 开发与验收
+
+```bash
+make check           # go vet 和模块完整性
+make test            # Go、C 助手参数、前端测试
+make race            # Go 竞态检测
+VLG_LIVE=1 go test -count=1 -tags libsqlite3 ./internal/metrics
+sudo make smoke      # 在受控环境实际短时加载三个模式
+```
+
+实机测试需要 cgroup v2 子组和块设备支持的构建目录。上线后检查 `journalctl -u vlg-agent -u vlg-web`，确认前端探针状态、数据新鲜度和认证。对外部站点发出少量正常请求，观察建立与关闭事件。先用健康检查验证调度数据，避免在有真实用户的机器上并发压测模型。
+
+如需复盘 AI 并发问题，选维护窗口，固定输入、参考音色、种子、模型、线程和热身条件。依次交错比较单独合成、同时分析音色、同时运行语言模型。将各次应用耗时和相同时间段的调度等待、服务 PSI、steal 与换页对照。小样本报告中位数、最大值和样本数，不把相关性当成因果关系。
