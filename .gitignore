@@ -1,0 +1,12 @@
+/bin/
+/bpf/build/
+/coverage.out
+*.test
+.env
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+*.pem
+*.key
+.DS_Store
