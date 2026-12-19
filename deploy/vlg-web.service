@@ -9,6 +9,7 @@ User=vlg-web
 Group=vlg-feed
 ExecStart=/usr/local/bin/vlg web
 Environment=GOMAXPROCS=2 GOMEMLIMIT=72MiB
+EnvironmentFile=-/etc/vlg/web.env
 LoadCredential=vlg-password:/etc/vlg/password
 StateDirectory=vlg
 StateDirectoryMode=0700

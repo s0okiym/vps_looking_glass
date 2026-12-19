@@ -33,7 +33,18 @@ Web 端仅监听服务器的 `127.0.0.1:19090`。在工作电脑上将 `my-serve
 ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:19090:127.0.0.1:19090 my-server
 ```
 
-保持该终端连接，在另一个终端通过 `ssh -t my-server 'sudo /usr/local/bin/vlg password'` 获取口令，打开 [本地面板](http://127.0.0.1:19090/)。若本地端口已占用，可以改变转发参数中的第一个端口。口令不放进 URL。面板只接受本机 Host 和同源表单，使用 HttpOnly、SameSite=Strict 会话，12 小时到期。重启 Web 服务会清空会话。
+保持该终端连接，在另一个终端通过 `ssh -t my-server 'sudo /usr/local/bin/vlg password'` 获取口令，打开 [本地面板](http://127.0.0.1:19090/)。若本地端口已占用，可以改变转发参数中的第一个端口。口令不放进 URL。默认只接受本机 Host 和同源表单，使用 HttpOnly、SameSite=Strict 会话，12 小时到期。重启 Web 服务会清空会话。
+
+### 可选的 HTTPS 公网入口
+
+适用于同机 Nginx 和已有有效证书的域名。优先使用独立域名，其他同源站点的脚本可以在已登录浏览器中请求监控数据。保留回环监听和 SSH 转发，无需开放 19090 端口。以下示例使用 `monitor.example.org`，部署前应将其替换为实际域名。
+
+1. 备份现有配置，确认站点没有使用 `/looking-glass/`。在 `/etc/vlg/web.env` 中写入 `VLG_PUBLIC_HOST=monitor.example.org`，域名使用小写，无端口和路径。文件应由 root 持有，权限 0600。执行 `sudo systemctl restart vlg-web`。
+2. 将 [限速配置](deploy/nginx/vlg-limits.conf) 安装到 Nginx 的 `http` 上下文中，例如 `/etc/nginx/conf.d/vlg-limits.conf`。将 [路由配置](deploy/nginx/vlg-location.conf) 中的示例域名全部替换，保存为 `/etc/nginx/snippets/vlg-location.conf`。只在对应的 HTTPS `server` 块中添加 `include /etc/nginx/snippets/vlg-location.conf;`。代理必须固定 Host 和 HTTPS 协议头，保留原始请求路径。
+3. 执行 `sudo nginx -t && sudo systemctl reload nginx`。用无痕窗口访问 `https://monitor.example.org/looking-glass/`，应进入口令页。确认匿名访问 `/looking-glass/api/history` 返回 401，登录后可查历史，退出后再次返回 401。
+4. 关闭公网入口时删除该站点的 include，检查配置后重载 Nginx。移除 `VLG_PUBLIC_HOST` 并重启 `vlg-web`，即可只保留本机访问。确认没有其他引用后可移除两个 Nginx 配置文件。
+
+公网和本机共用同一个随机口令，各自管理会话和失败次数。公网会话有效期为 2 小时，Cookie 启用 Secure、HttpOnly 和 SameSite=Strict。口令泄露会暴露内核版本、服务负载和历史指标，请及时轮换。网页仅提供查看功能，诊断命令仍需在服务器上运行。模板针对无法可靠识别访客 IP 的环境，对全站面板和登录请求分别设置共享限额。大量请求可能让正常登录也收到 429，此时可通过 SSH 入口访问。
 
 ### 诊断
 
@@ -84,9 +95,9 @@ procfs、cgroup v2、SOCK_DIAG ─────────┴── vlg-agent
 | [internal/agent](internal/agent) | 管理探针生命周期、重试、命令校验、按窗口输出 |
 | [internal/record](internal/record) | 数据模型、时间加权、直方图与分位数 |
 | [internal/store](internal/store) | SQLite 事务、保留和降采样 |
-| [internal/panel](internal/panel) | 本地鉴权、采样健康、告警、历史 API |
+| [internal/panel](internal/panel) | 登录鉴权、采样健康、告警、历史 API |
 | [web](web) | 中文面板、联动 SVG 趋势图、登录、移动端布局 |
-| [deploy](deploy) | systemd 权限和资源约束、安装脚本 |
+| [deploy](deploy) | systemd 权限和资源约束、安装脚本、Nginx 模板 |
 
 更换服务时同步检查 `internal/metrics/service.go` 和 `web/views.js`。调整网络分组时同步修改 `bpf/protocol.h`、`internal/metrics/diag_linux.go` 与 `web/views.js`。隧道临时端口每 30 秒校验一次，变化时重建网络探针。新增直方图区间需一起更新 C、Go 与前端的桶上界和相关测试。
 

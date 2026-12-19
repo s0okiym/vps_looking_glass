@@ -38,6 +38,7 @@ type panel struct {
 	db           *store.DB
 	data         feed
 	node, kernel string
+	publicHost   string
 	mu           sync.Mutex
 	cache        map[string]cached
 }
@@ -105,12 +106,20 @@ func (s *panel) history(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *panel) routes() http.Handler {
+	var public http.Handler
+	if s.publicHost != "" {
+		public = http.StripPrefix(publicPrefix, s.serve(newPublicAuth(s.password)))
+	}
+	return entrypoints(s.serve(s.auth), public, s.publicHost)
+}
+
+func (s *panel) serve(a *auth) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /login", s.login)
-	mux.HandleFunc("POST /logout", s.logout)
+	mux.HandleFunc("POST /login", a.login)
+	mux.HandleFunc("POST /logout", a.logout)
 	mux.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) {
-		if s.valid(r) {
-			http.Redirect(w, r, "/", http.StatusSeeOther)
+		if a.valid(r) {
+			http.Redirect(w, r, a.prefix+"/", http.StatusSeeOther)
 			return
 		}
 		html, _ := assets.Files.ReadFile("login.html")
@@ -122,7 +131,7 @@ func (s *panel) routes() http.Handler {
 		w.Write(bytes.Replace(html, []byte("<!--message-->"), []byte(msg), 1))
 	})
 	mux.HandleFunc("GET /api/history", func(w http.ResponseWriter, r *http.Request) {
-		if !s.valid(r) {
+		if !a.valid(r) {
 			http.Error(w, "请重新登录", http.StatusUnauthorized)
 			return
 		}
@@ -132,11 +141,11 @@ func (s *panel) routes() http.Handler {
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		name := r.URL.Path
 		if name == "/login.html" {
-			http.Redirect(w, r, "/login", http.StatusSeeOther)
+			http.Redirect(w, r, a.prefix+"/login", http.StatusSeeOther)
 			return
 		}
-		if name != "/brand.svg" && name != "/login.css" && !s.valid(r) {
-			http.Redirect(w, r, "/login", http.StatusSeeOther)
+		if name != "/brand.svg" && name != "/login.css" && !a.valid(r) {
+			http.Redirect(w, r, a.prefix+"/login", http.StatusSeeOther)
 			return
 		}
 		if name != "/" && strings.Contains(name[1:], "/") {
@@ -145,7 +154,7 @@ func (s *panel) routes() http.Handler {
 		}
 		files.ServeHTTP(w, r)
 	})
-	return localOnly(mux)
+	return mux
 }
 
 func Run(parent context.Context) error {
@@ -165,7 +174,11 @@ func Run(parent context.Context) error {
 	defer db.Close()
 	node, _ := os.Hostname()
 	kernel, _ := os.ReadFile("/proc/sys/kernel/osrelease")
-	p := panel{auth: newAuth(pw), db: db, node: node, kernel: strings.TrimSpace(string(kernel)), cache: make(map[string]cached)}
+	host := os.Getenv("VLG_PUBLIC_HOST")
+	if host != "" && (len(host) > 253 || !hostPattern.MatchString(host) || host == "localhost") {
+		return fmt.Errorf("VLG_PUBLIC_HOST must be an exact lowercase DNS host without a scheme, port or path")
+	}
+	p := panel{auth: newAuth(pw), publicHost: host, db: db, node: node, kernel: strings.TrimSpace(string(kernel)), cache: make(map[string]cached)}
 	c, err := listen()
 	if err != nil {
 		return err

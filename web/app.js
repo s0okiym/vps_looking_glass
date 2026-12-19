@@ -385,9 +385,9 @@ async function refresh() {
   const timeout = setTimeout(() => current.abort(), 12000);
   $('reload').classList.add('loading');
   try {
-    const response = await fetch('/api/history?range=' + range, {cache: 'no-store', signal: current.signal});
+    const response = await fetch('./api/history?range=' + range, {cache: 'no-store', signal: current.signal});
     if (response.status === 401) {
-      location.replace('/login');
+      location.replace('./login');
       return;
     }
     if (!response.ok) throw Error('HTTP ' + response.status);
