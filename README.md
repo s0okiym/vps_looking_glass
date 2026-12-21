@@ -1,5 +1,7 @@
 # Looking Glass
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
 支持单机和双节点的 Linux 内核观测工具，面向同时运行网站、SSH 隧道和本地推理服务的小型服务器。后端用 Go 和 SQLite，内核探针用 C 与 libbpf CO-RE，中文界面使用内嵌的 HTML、CSS 与原生 JavaScript。
 
 - **系统总览**联动展示资源压力、TCP 往返时延、服务用量和探针状态。
@@ -187,3 +189,9 @@ sudo make smoke      # 在受控环境实际短时加载三个模式
 实机测试需要 cgroup v2 子组和块设备支持的构建目录。上线后检查 `journalctl -u vlg-agent -u vlg-web`，确认前端探针状态、数据新鲜度和认证。对外部站点发出少量正常请求，观察建立与关闭事件。先用健康检查验证调度数据，避免在有真实用户的机器上并发压测模型。
 
 如需复盘 AI 并发问题，选维护窗口，固定输入、参考音色、种子、模型、线程和热身条件。依次交错比较单独合成、同时分析音色、同时运行语言模型。将各次应用耗时和相同时间段的调度等待、服务 PSI、steal 与换页对照。小样本报告中位数、最大值和样本数，不把相关性当成因果关系。
+
+## 许可协议
+
+本仓库采用 **MIT + NO CLAUDE License（`MITNC-1.0` / `LicenseRef-MITNC-1.0`）**，完整条款见 [LICENSE](LICENSE)。
+
+`bpf/common.bpf.h` 中的 `char LICENSE[] SEC("license") = "GPL";` 仅为满足 Linux 内核 eBPF verifier 的加载要求而保留，未作改动。
